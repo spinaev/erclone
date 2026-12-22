@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 
+import os
 import sys
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import (
@@ -228,4 +229,5 @@ if __name__ == "__main__":
     init_atlas()
     window = EruditMainWindow()
     window.show()
-    sys.exit(app.exec_())
+    code = app.exec_()
+    os._exit(code)

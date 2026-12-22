@@ -5,22 +5,24 @@
 ## 1. Структура файлов
 * **`config.py`**: `BONUS_MAP`, `cut_px(...)` и синглтон `SpriteAtlas` (`ATLAS`, `init_atlas()`).
 * **`erdict.py`**: загрузка и нормализация словаря (`download_dictionary(out_file="ru_words.txt")`).
-* **`engine.py`**: `RUSSIAN_BAG`, `TileBag` и `GameEngine` (правила, мешок, очки, `used_words`).
-* **`bot_trie.py`**: `ALPHABET_BY_FREQ`, `TrieNode` и `TrieSearchMixin` — обход префиксного дерева и ленивые `cross-checks`.
-* **`bot_multiword.py`**: `MultiWordMixin` — генерация базовых кандидатов, крестов, ветвлений 1–2 уровня и достройка до 7 фишек.
-* **`bot.py`**: `EruditBot(TrieSearchMixin, MultiWordMixin)` — сборка `Trie` и выбор оптимального хода `find_best_move(rack)`.
+* **`engine.py`**: `RUSSIAN_BAG`, `TileBag` и `GameEngine` (правила, мешок, очки, `used_words`, быстрая локальная проверка связности в `validate_and_score_move`).
+* **`bot_trie.py`**: `ALPHABET_BY_FREQ`, `GADDAG_SEP` (`'>'`), `make_fast_rack(...)`, `insert_gaddag_word(...)` и `TrieSearchMixin` — обход `dict`-GADDAG от якоря (`gaddag_candidates_from_empty_anchor`, `gaddag_branches_from_anchor`) и кешируемые `cross-checks` (`_cross_word_cache`).
+* **`bot_multiword.py`**: `MultiWordMixin` — генерация базовых кандидатов через GADDAG (`_generate_valid_blocks`), достройка крестов (`_build_cross_blocks`), ветвления 1–2 уровня (`_extend_valid_blocks_with_branches`) и достройка до 7 фишек с быстрым `cross_check`-фильтром (`_try_finish_7_tiles`).
+* **`bot.py`**: `EruditBot(TrieSearchMixin, MultiWordMixin)` — сборка `gaddag_root` (чистые вложенные `dict` с отключением `gc` на время построения) и выбор оптимального хода `find_best_move(rack)` через `dfs`.
 * **`widgets.py`**: базовые PyQt5-виджеты (`TileWidget`, `BoardCell`, `BoardWidget`, `RackFrame`, `RackSlot`, `SpriteActionButton`, `ScoreBoard`, `BagBadge`, `CenterAreaWidget`, `SidebarFrame`).
 * **`dialogs.py`**: модальные окна и хелперы (`BlankLetterDialog`, `show_message`, `ask_confirm`).
 * **`board_logic.py`**: `BoardLogicMixin` — drag-and-drop, возврат фишек, забор звёзд (`*`) с поля (`reset_taken_stars`, `_find_bot_move_with_stars`) и подсветка хода бота (`highlight_bot_move`).
 * **`turn_logic.py`**: `TurnLogicMixin` — цикл хода игрока и бота (`on_turn_clicked`, `make_bot_turn`), оверлей ожидания (`set_bot_thinking`), добор (`refill_rack`) и обмен букв через мешок (`toggle_swap_mode`).
 * **`main.py`**: сборка главного окна `EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin)`, `start_new_game`, сортировка лотка `sort_rack_tiles` и точка входа.
-* **`test_bot.py`**: проверка логики бота, набор тестовых стартовых положений/фишек и максимальный результат для них
+* **`test_bot.py`**: проверка логики бота (один экземпляр `EruditBot` на прогон), набор из 16 тестовых положений/фишек и проверка максимального результата для них.
+
 ---
 
 ## 2. Ключевые структуры данных и контракты
 * **Координаты поля**: кортежи `(row, col)` в диапазоне `0..14`, центр — `(7, 7)`.
 * **Выложенные за ход фишки (`placed`)**: `list[tuple[int, int, str, int]]` -> `(r, c, letter, points)`.
 * **Результат поиска бота (`find_best_move`)**: `tuple[placed, score, words, used_indices]` или `None`.
+* **Структура GADDAG (`bot.gaddag_root`)**: чистые вложенные `dict` (без классов-узлов); разделитель разворота — `'>'` (`GADDAG_SEP`), признак конца слова — ключ `""` (`"" in node`).
 * **Флаги `TileWidget`**:
   * `is_blank: bool` — пустышка (`'*'`). При постановке на доску `letter` меняется на выбранную букву, `points` — на её стоимость, рисуется красная `*` в левом верхнем углу. При возврате в лоток сбрасывается обратно в `'*'`.
   * `locked: bool` — фишка зафиксирована на доске.
@@ -50,6 +52,7 @@
 ---
 
 ## 4. Что ещё не реализовано (план)
+* Фоновая инициализация `EruditBot` при запуске окна в `main.py`, чтобы интерфейс открывался мгновенно без ожидания сборки GADDAG.
 * Завершение партии (при пустом мешке или двух пропусках хода подряд, объявление победителя).
 * Кнопка подсказки хода (`btn_hint` -> `hint_on`).
 * Кнопка проверки слова по словарю (`btn_dict` -> `search_on`).

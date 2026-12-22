@@ -1,7 +1,7 @@
 from collections import Counter
 from config import BONUS_MAP
 from engine import RUSSIAN_BAG
-from bot_trie import ALPHABET_BY_FREQ, CHAR_BITS, make_fast_rack
+from bot_trie import make_fast_rack, GADDAG_SEP, ALPHABET_BY_FREQ
 
 class MultiWordMixin:
     """Миксин для генерации многословных ходов, крестов и достройки до 7 фишек."""
@@ -27,11 +27,11 @@ class MultiWordMixin:
 
     def _generate_valid_blocks(self, rack_tiles):
         board = self.engine.board
-        rack_counts = Counter(ch for ch, _ in rack_tiles)
+        fast_rack = make_fast_rack(rack_tiles)
         raw_candidates = []
+        no_check = lambda rr, cc: None
 
         for is_horiz in (True, False):
-            empty_checks = {}
             for line in range(15):
                 anchors = []
                 for pos in range(15):
@@ -43,15 +43,6 @@ class MultiWordMixin:
                             anchors.append(pos)
 
                 for anchor in anchors:
-                    max_left = 0
-                    p = anchor - 1
-                    while p >= 0 and max_left < len(rack_tiles) - 1:
-                        rc = (line, p) if is_horiz else (p, line)
-                        if rc in board:
-                            break
-                        max_left += 1
-                        p -= 1
-
                     start_p = anchor - 1
                     rc0 = (line, start_p) if is_horiz else (start_p, line)
                     if start_p >= 0 and rc0 in board:
@@ -61,22 +52,31 @@ class MultiWordMixin:
                                 start_p -= 1
                             else:
                                 break
-                        node = self.root
-                        for k in range(start_p, anchor):
-                            rck = (line, k) if is_horiz else (k, line)
-                            node = node.children.get(board[rck][0])
-                            if not node:
-                                break
-                        if node:
-                            self._extend_right(
-                                line, anchor, node, [], rack_counts, empty_checks, is_horiz, anchor, raw_candidates
-                            )
+                        r_last, c_last = (line, anchor - 1) if is_horiz else (anchor - 1, line)
+                        node = self.gaddag_root.get(board[(r_last, c_last)][0])
+                        if node is not None:
+                            for k in range(anchor - 2, start_p - 1, -1):
+                                rck = (line, k) if is_horiz else (k, line)
+                                node = node.get(board[rck][0])
+                                if node is None:
+                                    break
+                        if node is not None:
+                            sep_node = node.get(GADDAG_SEP)
+                            if sep_node is not None:
+                                self._gaddag_go_right(
+                                    board, line, anchor, sep_node, [], fast_rack, no_check, is_horiz, raw_candidates
+                                )
                     else:
-                        limit = min(max_left, len(rack_tiles) - 1)
-                        for left_len in range(limit + 1):
-                            self._build_left_and_extend(
-                                line, anchor, anchor - left_len, self.root, [], rack_counts, empty_checks, is_horiz, raw_candidates
-                            )
+                        max_left = 0
+                        p = anchor - 1
+                        while p >= 0 and max_left < len(rack_tiles) - 1:
+                            rc = (line, p) if is_horiz else (p, line)
+                            if rc not in board:
+                                max_left += 1
+                            p -= 1
+                        self.gaddag_candidates_from_empty_anchor(
+                            board, line, anchor, fast_rack, no_check, is_horiz, max_left, raw_candidates
+                        )
 
         seen = set()
         valid_blocks = []
@@ -203,7 +203,7 @@ class MultiWordMixin:
             combine_extras(0, [])
 
     def _find_perp_branches(self, temp_board, anchor_r, anchor_c, perp_horiz, rem_rack):
-        """Ищет перпендикулярные ветки через (anchor_r, anchor_c) с битовой маской и быстрым dict."""
+        """Ищет перпендикулярные ветки через (anchor_r, anchor_c) по GADDAG от якоря."""
         rem_count = sum(rem_rack.values())
         if rem_count == 0:
             return []
@@ -232,45 +232,18 @@ class MultiWordMixin:
                 break
         start_p += 1
 
+        max_left = 0
+        p = start_p - 1
+        while p >= 0 and max_left < rem_count:
+            rc = (line, p) if perp_horiz else (p, line)
+            if rc not in temp_board:
+                max_left += 1
+            p -= 1
+
         branches = []
-        if start_p < anchor:
-            req_mask = 0
-            for k in range(start_p, anchor + 1):
-                rck = (line, k) if perp_horiz else (k, line)
-                req_mask |= CHAR_BITS.get(temp_board[rck][0], 0)
-
-            max_left = 0
-            p = start_p - 1
-            while p >= 0 and max_left < rem_count:
-                rc = (line, p) if perp_horiz else (p, line)
-                if rc in temp_board:
-                    break
-                max_left += 1
-                p -= 1
-
-            for left_len in range(max_left + 1):
-                self._branch_before_segment_lazy(
-                    temp_board, line, start_p, anchor, start_p - left_len,
-                    self.root, [], fast_rack, get_check, perp_horiz, branches, req_mask
-                )
-        else:
-            r_anc, c_anc = (line, anchor) if perp_horiz else (anchor, line)
-            anc_bit = CHAR_BITS.get(temp_board[(r_anc, c_anc)][0], 0)
-
-            max_left = 0
-            p = anchor - 1
-            while p >= 0 and max_left < rem_count:
-                rc = (line, p) if perp_horiz else (p, line)
-                if rc in temp_board:
-                    break
-                max_left += 1
-                p -= 1
-
-            for left_len in range(max_left + 1):
-                self._branch_left_forward_lazy(
-                    temp_board, line, anchor, anchor - left_len,
-                    self.root, [], fast_rack, get_check, perp_horiz, branches, anc_bit
-                )
+        self.gaddag_branches_from_anchor(
+            temp_board, line, start_p, anchor, fast_rack, get_check, perp_horiz, max_left, branches
+        )
         return branches
 
     def _select_branch_seeds(self, valid_blocks):
@@ -295,7 +268,7 @@ class MultiWordMixin:
         board = self.engine.board
         init_rack = Counter(ch for ch, _ in rack_tiles)
 
-        if len(valid_blocks) <= 2500:
+        if init_rack["*"] == 0 or len(valid_blocks) <= 2500:
             base_snapshot = list(valid_blocks)
         else:
             short_blocks = [b for b in valid_blocks if len(b[1]) <= 3]

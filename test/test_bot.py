@@ -390,12 +390,14 @@ def render_ascii_board(board: dict, placed: list):
 
     print("   +" + "---" * 15 + "+")
 
-def run_test(test, number, dict_path: str = "ru_words.txt", verbose = True):
+def run_test(test, number, dict_path: str = "ru_words.txt", verbose = True, engine = None, bot = None):
     board_ascii = test[number]["board"]
     rack_str = test[number]["letters"]
-    engine = GameEngine(dict_path)
+    if not engine:
+        engine = GameEngine(dict_path)
+    if not bot:
+        bot = EruditBot(engine)
     load_board_from_ascii(engine, board_ascii)
-    bot = EruditBot(engine)
     rack = make_rack(rack_str)
 
     if verbose:
@@ -424,19 +426,24 @@ def run_test(test, number, dict_path: str = "ru_words.txt", verbose = True):
     return [test[number]['result'], score]
 
 if __name__ == "__main__":
+    engine = GameEngine("test/bot_test_words.txt")
+    t0 = time.perf_counter()
+    bot = EruditBot(engine)
+    print(f"Время инициализации: {time.perf_counter() - t0:.3f} с")
     if len(sys.argv) > 1:
         t0 = time.perf_counter()
-        run_test(tests, int(sys.argv[1]), "test/bot_test_words.txt")
+        run_test(tests, int(sys.argv[1]), engine = engine, bot = bot)
         print(f"Время: {time.perf_counter() - t0:.3f} с")
     else:
         for i in range(len(tests)):
             print(f"Тест {i}...", end="", flush=True)
             t0 = time.perf_counter()
-            test_score, bot_score = run_test(tests, i, verbose = False)
+            test_score, bot_score = run_test(tests, i, engine = engine, bot = bot, verbose = False)
             dt = time.perf_counter() - t0
             if test_score != bot_score:
                 print(f" провален ({dt:.3f} с)")
                 print(f"Результаты для {i} не совпадают. ожидалось {test_score}, найдено {bot_score}. Подробности:")
-                run_test(tests, i, verbose = True)
+                run_test(tests, i, engine = engine, bot = bot, verbose = True)
             else:
                 print(f" пройден ({dt:.3f} с)")
+    os._exit(0)
