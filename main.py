@@ -11,9 +11,10 @@ from config import init_atlas
 from widgets import (
     TileWidget, BoardWidget, RackFrame, RackSlot,
     SpriteActionButton, ScoreBoard, BagBadge,
-    SidebarFrame, CenterAreaWidget, BlankLetterDialog
+    SidebarFrame, CenterAreaWidget
 )
 from bot import EruditBot
+from dialogs import BlankLetterDialog, show_message, ask_confirm
 from engine import GameEngine, RUSSIAN_BAG
 
 VOWELS = set("АЕИОУЫЭЮЯ")
@@ -218,7 +219,7 @@ class EruditMainWindow(QMainWindow):
             self.lbl_move_score.setToolTip("")
 
     def confirm_surrender(self):
-        if self.ask_confirm("Сдаться", "Вы уверены, что хотите сдаться и начать новую игру?"):
+        if ask_confirm(self, "Сдаться", "Вы уверены, что хотите сдаться и начать новую игру?"):
             self.start_new_game()
 
     def reset_taken_stars(self):
@@ -423,7 +424,7 @@ class EruditMainWindow(QMainWindow):
         placed_widgets = self.get_placed_tiles()
 
         if not placed_widgets:
-            if self.ask_confirm("Пропуск хода", "Действительно хотите пропустить ход?"):
+            if ask_confirm(self, "Пропуск хода", "Действительно хотите пропустить ход?"):
                 self.highlight_bot_move([])
                 self.set_bot_thinking(True)
                 QTimer.singleShot(150, self.make_bot_turn)
@@ -432,7 +433,8 @@ class EruditMainWindow(QMainWindow):
         # Проверяем, не осталась ли в лотке забранная с поля звезда
         for slot in self.rack_slots:
             if slot.tile and getattr(slot.tile, "star_board_pos", None) is not None:
-                self.show_message(
+                show_message(
+                    self,
                     "Неверный ход",
                     "Звезду (*), забранную с поля, обязательно нужно использовать в этом же ходу.",
                     QMessageBox.Warning
@@ -443,7 +445,7 @@ class EruditMainWindow(QMainWindow):
         ok, msg, score, formed_words = self.engine.validate_and_score_move(placed_data)
 
         if not ok:
-            self.show_message("Неверный ход", msg, QMessageBox.Warning)
+            show_message(self, "Неверный ход", msg, QMessageBox.Warning)
             return
 
         self.highlight_bot_move([])
@@ -587,36 +589,6 @@ class EruditMainWindow(QMainWindow):
 
         self.engine.bot_rack = self.engine.bag.draw(7)
 
-    def show_message(self, title: str, text: str, icon=QMessageBox.Warning):
-        msg = QMessageBox(self)
-        msg.setWindowTitle(title)
-        msg.setText(text)
-        msg.setIcon(icon)
-        btn_ok = msg.addButton("ОК", QMessageBox.AcceptRole)
-        msg.setStyleSheet("""
-            QMessageBox {
-                background-color: #143638;
-            }
-            QLabel {
-                color: #ffffff;
-                font: bold 14px Arial;
-                background: transparent;
-            }
-            QPushButton {
-                background-color: #f5ebd6;
-                color: #140c05;
-                font: bold 14px Arial;
-                border: 2px solid #3d220a;
-                border-radius: 5px;
-                padding: 6px 24px;
-                min-width: 70px;
-            }
-            QPushButton:hover {
-                background-color: #ffffff;
-            }
-        """)
-        msg.exec_()
-
     def refill_rack(self):
         """Добирает фишки из мешка и сортирует весь лоток через sort_rack_tiles."""
         empty_count = sum(1 for slot in self.rack_slots if slot.tile is None)
@@ -640,50 +612,6 @@ class EruditMainWindow(QMainWindow):
 
         self.spawn_test_tiles(all_letters)
         self.bag_badge.set_count(self.engine.bag.remaining)
-
-    def ask_confirm(self, title: str, text: str) -> bool:
-        """Показывает стилизованный диалог с кнопками 'Да' и 'Нет'."""
-        msg = QMessageBox(self)
-        msg.setWindowTitle(title)
-        msg.setText(text)
-        msg.setIcon(QMessageBox.Question)
-        btn_yes = msg.addButton("Да", QMessageBox.YesRole)
-        btn_no = msg.addButton("Нет", QMessageBox.NoRole)
-        msg.setDefaultButton(btn_no)
-
-        msg.setStyleSheet("""
-            QMessageBox {
-                background-color: #143638;
-            }
-            QLabel {
-                color: #ffffff;
-                font: bold 18px Arial;
-                background: transparent;
-            }
-        """)
-
-        base_btn_style = """
-            QPushButton {{
-                background-color: #f5ebd6;
-                color: {color};
-                font: bold 14px Arial;
-                border: 2px solid #3d220a;
-                border-radius: 5px;
-                padding: 6px 20px;
-                min-width: 65px;
-            }}
-            QPushButton:hover {{
-                background-color: #ffffff;
-            }}
-            QPushButton:pressed {{
-                background-color: #e0d0b0;
-            }}
-        """
-        btn_yes.setStyleSheet(base_btn_style.format(color="#c62828"))
-        btn_no.setStyleSheet(base_btn_style.format(color="#2e7d32"))
-
-        msg.exec_()
-        return msg.clickedButton() == btn_yes
 
     def _find_bot_move_with_stars(self):
         """
@@ -755,9 +683,9 @@ class EruditMainWindow(QMainWindow):
                 if self.engine.bag.remaining >= 7:
                     self.engine.bot_rack = self.engine.bag.swap(self.engine.bot_rack)
                     self.bag_badge.set_count(self.engine.bag.remaining)
-                    self.show_message("Ход робота", "Робот не нашёл подходящего слова и поменял буквы.", QMessageBox.Information)
+                    show_message(self, "Ход робота", "Робот не нашёл подходящего слова и поменял буквы.", QMessageBox.Information)
                 else:
-                    self.show_message("Ход робота", "Робот пропускает ход.", QMessageBox.Information)
+                    show_message(self, "Ход робота", "Робот пропускает ход.", QMessageBox.Information)
                 return
 
             placed, score, words, used_indices, star_coords = result
