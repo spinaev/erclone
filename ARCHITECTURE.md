@@ -3,15 +3,15 @@
 Клон классического русского «Эрудита» (Scrabble) на Python 3 + PyQt5 с ботом-соперником.
 
 ## 1. Структура файлов
-* **`config.py`**: `BONUS_MAP` (координаты бонусов `2L`, `3L`, `2W`, `3W`, `ST`), функция вырезки спрайтов `cut_px(...)` и класс `SpriteAtlas` (глобальный синглтон `ATLAS`, инициализируется через `init_atlas()`).
+* **`config.py`**: `BONUS_MAP`, `cut_px(...)` и синглтон `SpriteAtlas` (`ATLAS`, `init_atlas()`).
 * **`erdict.py`**: загрузка и нормализация словаря (`download_dictionary(out_file="ru_words.txt")`).
-* **`engine.py`**:
-  * `RUSSIAN_BAG`: словарь `{буква: (количество, очки)}`, включает 3 пустышки `'*': (3, 0)`.
-  * `TileBag`: мешок фишек (`draw(count)`, `swap(returned_tiles)`, свойство `remaining`).
-  * `GameEngine`: состояние партии (`board: dict[(r, c), (letter, points)]`, `used_words: set[str]`, `player_score`, `bot_score`, `bot_rack`).
-* **`bot.py`**: `EruditBot(engine)` — поиск оптимального хода `find_best_move(rack)`.
-* **`widgets.py`**: кастомные PyQt5-виджеты (`TileWidget`, `BoardCell`, `BoardWidget`, `RackFrame`, `RackSlot`, `SpriteActionButton`, `ScoreBoard`, `BagBadge`, `CenterAreaWidget`, `BlankLetterDialog`, `SidebarFrame`).
-* **`main.py`**: главное окно `EruditMainWindow(QMainWindow)` — сборка интерфейса, drag-and-drop, управление ходами, режим обмена, забор звёзд (`*`) с поля, запуск бота.
+* **`engine.py`**: `RUSSIAN_BAG`, `TileBag` и `GameEngine` (правила, мешок, очки, `used_words`).
+* **`bot.py`**: `EruditBot(engine)` — поиск лучшего хода `find_best_move(rack)`.
+* **`widgets.py`**: базовые PyQt5-виджеты (`TileWidget`, `BoardCell`, `BoardWidget`, `RackFrame`, `RackSlot`, `SpriteActionButton`, `ScoreBoard`, `BagBadge`, `CenterAreaWidget`, `SidebarFrame`).
+* **`dialogs.py`**: модальные окна и хелперы (`BlankLetterDialog`, `show_message`, `ask_confirm`).
+* **`board_logic.py`**: `BoardLogicMixin` — drag-and-drop, возврат фишек, забор звёзд (`*`) с поля (`reset_taken_stars`, `_find_bot_move_with_stars`) и подсветка хода бота (`highlight_bot_move`).
+* **`turn_logic.py`**: `TurnLogicMixin` — цикл хода игрока и бота (`on_turn_clicked`, `make_bot_turn`), оверлей ожидания (`set_bot_thinking`), добор (`refill_rack`) и обмен букв через мешок (`toggle_swap_mode`).
+* **`main.py`**: сборка главного окна `EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin)`, `start_new_game`, сортировка лотка `sort_rack_tiles` и точка входа.
 
 ---
 
