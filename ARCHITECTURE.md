@@ -6,7 +6,9 @@
 * **`config.py`**: `BONUS_MAP`, `cut_px(...)` и синглтон `SpriteAtlas` (`ATLAS`, `init_atlas()`).
 * **`erdict.py`**: загрузка и нормализация словаря (`download_dictionary(out_file="ru_words.txt")`).
 * **`engine.py`**: `RUSSIAN_BAG`, `TileBag` и `GameEngine` (правила, мешок, очки, `used_words`).
-* **`bot.py`**: `EruditBot(engine)` — поиск лучшего хода `find_best_move(rack)`.
+* **`bot_trie.py`**: `ALPHABET_BY_FREQ`, `TrieNode` и `TrieSearchMixin` — обход префиксного дерева и ленивые `cross-checks`.
+* **`bot_multiword.py`**: `MultiWordMixin` — генерация базовых кандидатов, крестов, ветвлений 1–2 уровня и достройка до 7 фишек.
+* **`bot.py`**: `EruditBot(TrieSearchMixin, MultiWordMixin)` — сборка `Trie` и выбор оптимального хода `find_best_move(rack)`.
 * **`widgets.py`**: базовые PyQt5-виджеты (`TileWidget`, `BoardCell`, `BoardWidget`, `RackFrame`, `RackSlot`, `SpriteActionButton`, `ScoreBoard`, `BagBadge`, `CenterAreaWidget`, `SidebarFrame`).
 * **`dialogs.py`**: модальные окна и хелперы (`BlankLetterDialog`, `show_message`, `ask_confirm`).
 * **`board_logic.py`**: `BoardLogicMixin` — drag-and-drop, возврат фишек, забор звёзд (`*`) с поля (`reset_taken_stars`, `_find_bot_move_with_stars`) и подсветка хода бота (`highlight_bot_move`).
