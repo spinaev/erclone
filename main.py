@@ -13,6 +13,7 @@ from widgets import (
     SpriteActionButton, ScoreBoard, BagBadge,
     SidebarFrame, CenterAreaWidget
 )
+from board_logic import BoardLogicMixin
 from bot import EruditBot
 from dialogs import BlankLetterDialog, show_message, ask_confirm
 from engine import GameEngine, RUSSIAN_BAG
@@ -32,7 +33,7 @@ def sort_rack_tiles(letters_with_points):
 
     return sorted(letters_with_points, key=sort_key)
 
-class EruditMainWindow(QMainWindow):
+class EruditMainWindow(QMainWindow, BoardLogicMixin):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Эрудит (PyQt5)")
@@ -150,37 +151,6 @@ class EruditMainWindow(QMainWindow):
                 tile.on_swap_click = self.on_tile_swap_clicked
                 self.place_tile_into_slot(tile, self.rack_slots[i], "rack", i)
 
-    def place_tile_into_slot(self, tile: TileWidget, target_widget, target_type: str, target_pos):
-        # Страховка: если в целевом слоте вдруг осталась другая фишка, убираем её с экрана
-        if target_widget.tile is not None and target_widget.tile is not tile:
-            target_widget.tile.hide()
-
-        if target_type == "rack":
-            tile.last_rack_pos = target_pos
-            if tile.is_blank and tile.letter != "*":
-                tile.letter = "*"
-                tile.points = 0
-                tile.render_tile()
-
-        tile.setParent(target_widget)
-        if target_type == "board":
-            tile.move(1, 1)
-        else:
-            ox = (target_widget.width() - tile.width()) // 2
-            oy = (target_widget.height() - tile.height()) // 2
-            tile.move(ox, oy)
-        tile.source_type = target_type
-        tile.source_pos = target_pos
-        tile.show()
-        target_widget.tile = tile
-
-    def get_placed_tiles(self):
-        placed = []
-        for (r, c), cell in self.cells.items():
-            if cell.tile and not cell.locked:
-                placed.append((r, c, cell.tile))
-        return placed
-
     def update_action_states(self):
         if self.swap_mode:
             selected_count = sum(1 for s in self.rack_slots if s.tile and s.tile.selected_for_swap)
@@ -221,193 +191,6 @@ class EruditMainWindow(QMainWindow):
     def confirm_surrender(self):
         if ask_confirm(self, "Сдаться", "Вы уверены, что хотите сдаться и начать новую игру?"):
             self.start_new_game()
-
-    def reset_taken_stars(self):
-        """Возвращает забранную с поля звезду (*) обратно на её место, а замещающую букву — в лоток."""
-        taken_star = None
-        for slot in self.rack_slots:
-            if slot.tile and getattr(slot.tile, "star_board_pos", None) is not None:
-                taken_star = slot.tile
-                slot.tile = None
-                break
-        if taken_star is None:
-            for cell in self.cells.values():
-                if cell.tile and not cell.locked and getattr(cell.tile, "star_board_pos", None) is not None:
-                    taken_star = cell.tile
-                    cell.tile = None
-                    break
-
-        if taken_star is None:
-            return
-
-        orig_pos = taken_star.star_board_pos
-        orig_cell = self.cells[orig_pos]
-
-        # Возвращаем замещающую букву с orig_pos в лоток
-        sub_tile = orig_cell.tile
-        if sub_tile and sub_tile is not taken_star:
-            orig_cell.tile = None
-            target_idx = sub_tile.last_rack_pos
-            if target_idx is None or not (0 <= target_idx < len(self.rack_slots)) or self.rack_slots[target_idx].tile is not None:
-                target_idx = next((i for i, s in enumerate(self.rack_slots) if s.tile is None), 0)
-            self.place_tile_into_slot(sub_tile, self.rack_slots[target_idx], "rack", target_idx)
-
-        # Возвращаем звезду на orig_pos и снова блокируем её
-        taken_star.letter = taken_star.star_orig_letter
-        taken_star.points = 0
-        taken_star.locked = True
-        taken_star.star_board_pos = None
-        taken_star.render_tile()
-        orig_cell.locked = True
-        orig_cell.was_star_cell = False
-        self.place_tile_into_slot(taken_star, orig_cell, "board", orig_pos)
-
-    def handle_tile_move(self, payload: str, destination):
-        if self.swap_mode:
-            return
-
-        _, _, src_type, src_pos_str = payload.split("|")
-
-        if src_type == "rack":
-            src_pos = int(src_pos_str)
-            src_widget = self.rack_slots[src_pos]
-        else:
-            r, c = map(int, src_pos_str.strip("()").split(","))
-            src_pos = (r, c)
-            src_widget = self.cells[src_pos]
-
-        tile = src_widget.tile
-        if not tile:
-            return
-
-        dst_type, dst_pos = destination
-
-        # Если пытаются убрать в лоток фишку, которая подменила звезду — возвращаем всю пару назад
-        if src_type == "board" and dst_type in ("rack", "rack_auto"):
-            if getattr(src_widget, "was_star_cell", False):
-                self.reset_taken_stars()
-                self.update_action_states()
-                return
-
-        # Возврат фишки с поля в любое место центральной зоны -> кладем на прежнее место в лотке
-        if dst_type == "rack_auto":
-            src_widget.tile = None
-            target_idx = tile.last_rack_pos
-            if target_idx is None or not (0 <= target_idx < len(self.rack_slots)) or self.rack_slots[target_idx].tile is not None:
-                target_idx = next((idx for idx, s in enumerate(self.rack_slots) if s.tile is None), 0)
-            self.place_tile_into_slot(tile, self.rack_slots[target_idx], "rack", target_idx)
-            self.update_action_states()
-            return
-
-        dst_widget = self.rack_slots[dst_pos] if dst_type == "rack" else self.cells[dst_pos]
-
-        if src_widget is dst_widget:
-            tile.show()
-            return
-
-        # На клетку с зафиксированной фишкой ставить нельзя, КРОМЕ заблокированной звезды (*)
-        if dst_type == "board" and dst_widget.tile is not None and dst_widget.locked:
-            existing_tile = dst_widget.tile
-            already_took_star = any(getattr(c, "was_star_cell", False) for c in self.cells.values())
-            if (
-                existing_tile.is_blank
-                and not tile.is_blank
-                and src_type == "rack"
-                and tile.letter == existing_tile.letter
-                and not already_took_star
-            ):
-                existing_tile.star_board_pos = dst_pos
-                existing_tile.star_orig_letter = existing_tile.letter
-                existing_tile.locked = False
-                existing_tile.set_tile_style(None)
-                existing_tile.letter = "*"
-                existing_tile.points = 0
-                existing_tile.render_tile()
-
-                dst_widget.locked = False
-                dst_widget.was_star_cell = True
-                dst_widget.tile = None
-                src_widget.tile = None
-
-                self.place_tile_into_slot(tile, dst_widget, "board", dst_pos)
-                self.place_tile_into_slot(existing_tile, src_widget, "rack", src_pos)
-                self.update_action_states()
-                return
-
-            tile.show()
-            return
-
-        # Нельзя перезаписывать на поле фишку, которая подменила звезду
-        if dst_type == "board" and getattr(dst_widget, "was_star_cell", False):
-            tile.show()
-            return
-
-        # Если ставим пустышку из лотка на доску — просим выбрать букву
-        if dst_type == "board" and tile.is_blank:
-            dlg = BlankLetterDialog(self)
-            if dlg.exec_() != dlg.Accepted or not dlg.selected_letter:
-                tile.show()
-                return
-            tile.letter = dlg.selected_letter
-            tile.points = RUSSIAN_BAG.get(dlg.selected_letter, (0, 1))[1]
-            tile.render_tile()
-
-        src_widget.tile = None
-        existing_tile = dst_widget.tile
-
-        if dst_type == "board":
-            dst_widget.tile = None
-            if existing_tile is not None:
-                self.place_tile_into_slot(existing_tile, src_widget, src_type, src_pos)
-            self.place_tile_into_slot(tile, dst_widget, dst_type, dst_pos)
-
-        elif dst_type == "rack":
-            if existing_tile is None:
-                self.place_tile_into_slot(tile, dst_widget, "rack", dst_pos)
-            elif src_type == "rack":
-                step = 1 if src_pos < dst_pos else -1
-                for i in range(src_pos, dst_pos, step):
-                    neighbor = self.rack_slots[i + step].tile
-                    self.rack_slots[i + step].tile = None
-                    if neighbor:
-                        self.place_tile_into_slot(neighbor, self.rack_slots[i], "rack", i)
-                self.place_tile_into_slot(tile, dst_widget, "rack", dst_pos)
-            else:
-                dst_widget.tile = None
-                for idx, slot in enumerate(self.rack_slots):
-                    if slot.tile is None and slot is not dst_widget:
-                        self.place_tile_into_slot(existing_tile, slot, "rack", idx)
-                        break
-                self.place_tile_into_slot(tile, dst_widget, "rack", dst_pos)
-
-        self.update_action_states()
-
-    def recall_tiles(self):
-        # Сначала возвращаем забранную с поля звезду (если она была)
-        self.reset_taken_stars()
-
-        tiles_to_return = []
-        for cell in self.cells.values():
-            cell.was_star_cell = False
-            if cell.tile and not cell.locked:
-                tiles_to_return.append(cell.tile)
-                cell.tile = None
-
-        remaining = []
-        for tile in tiles_to_return:
-            idx = tile.last_rack_pos
-            if idx is not None and 0 <= idx < len(self.rack_slots) and self.rack_slots[idx].tile is None:
-                self.place_tile_into_slot(tile, self.rack_slots[idx], "rack", idx)
-            else:
-                remaining.append(tile)
-
-        for tile in remaining:
-            for idx, slot in enumerate(self.rack_slots):
-                if slot.tile is None:
-                    self.place_tile_into_slot(tile, slot, "rack", idx)
-                    break
-
-        self.update_action_states()
 
     def update_swap_tile_positions(self):
         """Сдвигает выбранные для обмена фишки на 5 пикселей влево (через смещение слота)."""
@@ -613,67 +396,6 @@ class EruditMainWindow(QMainWindow):
         self.spawn_test_tiles(all_letters)
         self.bag_badge.set_count(self.engine.bag.remaining)
 
-    def _find_bot_move_with_stars(self):
-        """
-        Проверяет, можно ли забрать звёзды (*) с поля, подменив их буквами из bot_rack.
-        Если да — пытается найти ход с обязательным использованием забранных звёзд.
-        """
-        # Ищем на доске все заблокированные пустышки по флагу is_blank
-        board_stars = [
-            (r, c, cell.tile.letter)
-            for (r, c), cell in self.cells.items()
-            if cell.tile is not None and cell.locked and cell.tile.is_blank
-        ]
-
-        # Подбираем, какие звёзды бот может забрать имеющимися у него буквами
-        available_rack = list(enumerate(self.engine.bot_rack))  # [(orig_idx, (ch, pts)), ...]
-        taken_stars = []  # [(r, c, ltr, pts, orig_rack_idx), ...]
-
-        for r, c, star_ltr in board_stars:
-            for i, (orig_idx, (ch, pts)) in enumerate(available_rack):
-                if ch == star_ltr:
-                    taken_stars.append((r, c, ch, pts, orig_idx))
-                    available_rack.pop(i)
-                    break
-
-        if taken_stars:
-            # Формируем виртуальный лоток: оставшиеся фишки бота + забранные '*'
-            virtual_rack = [tile for _, tile in available_rack] + [("*", 0)] * len(taken_stars)
-            # Сохраняем оригинальные баллы доски и временно ставим очки реальных букв на место звёзд
-            orig_board_entries = { (r, c): self.engine.board[(r, c)] for r, c, _, _, _ in taken_stars }
-            for r, c, ch, pts, _ in taken_stars:
-                self.engine.board[(r, c)] = (ch, pts)
-
-            try:
-                res = self.bot.find_best_move(virtual_rack)
-            finally:
-                # Возвращаем доску в исходное состояние до apply_move
-                for pos, old_val in orig_board_entries.items():
-                    self.engine.board[pos] = old_val
-
-            if res is not None:
-                placed, score, words, virt_used = res
-                rem_len = len(available_rack)
-                # Проверяем, использовал ли бот ВСЕ забранные звёзды (их индексы в virtual_rack >= rem_len)
-                used_star_indices = [idx for idx in virt_used if idx >= rem_len]
-                if len(used_star_indices) == len(taken_stars):
-                    # Переводим индексы обратно в реальный bot_rack
-                    real_used_indices = [available_rack[idx][0] for idx in virt_used if idx < rem_len]
-                    real_used_indices.extend(orig_idx for _, _, _, _, orig_idx in taken_stars)
-
-                    # Добавляем в placed клетки подмены звёзд
-                    star_replacements = [(r, c, ch, pts) for r, c, ch, pts, _ in taken_stars]
-                    full_placed = star_replacements + placed
-                    star_coords = [(r, c) for r, c, _, _, _ in taken_stars]
-                    return full_placed, score, words, real_used_indices, star_coords
-
-        # Если звёзд нет или бот не смог их пристроить в этом ходу — обычный поиск
-        res = self.bot.find_best_move(self.engine.bot_rack)
-        if res is None:
-            return None
-        placed, score, words, used_indices = res
-        return placed, score, words, used_indices, []
-
     def make_bot_turn(self):
         try:
             result = self._find_bot_move_with_stars()
@@ -743,66 +465,6 @@ class EruditMainWindow(QMainWindow):
             self.bag_badge.set_count(self.engine.bag.remaining)
         finally:
             self.set_bot_thinking(False)
-
-    def highlight_bot_move(self, bot_placed_coords):
-        """
-        Подсвечивает новые фишки бота (tile_bot) и все существующие фишки,
-        вошедшие в слова, которые образовал бот (tile_used).
-        """
-        bot_set = set(bot_placed_coords)
-        used_set = set()
-
-        # 1. Сбрасываем прошлую подсветку на всей доске
-        for (r, c), cell in self.cells.items():
-            if cell.tile and cell.locked:
-                cell.tile.set_tile_style(None)
-
-        if not bot_set:
-            return
-
-        # 2. Проходим по горизонтали и вертикали от каждой новой буквы бота,
-        #    чтобы найти все задействованные буквы слов
-        for r, c in bot_set:
-            # Горизонтальное слово
-            has_horiz = (c > 0 and self.cells[(r, c - 1)].tile is not None) or \
-                        (c < 14 and self.cells[(r, c + 1)].tile is not None)
-            if has_horiz:
-                cc = c - 1
-                while cc >= 0 and self.cells[(r, cc)].tile is not None:
-                    if (r, cc) not in bot_set:
-                        used_set.add((r, cc))
-                    cc -= 1
-                cc = c + 1
-                while cc < 15 and self.cells[(r, cc)].tile is not None:
-                    if (r, cc) not in bot_set:
-                        used_set.add((r, cc))
-                    cc += 1
-
-            # Вертикальное слово
-            has_vert = (r > 0 and self.cells[(r - 1, c)].tile is not None) or \
-                       (r < 14 and self.cells[(r + 1, c)].tile is not None)
-            if has_vert:
-                rr = r - 1
-                while rr >= 0 and self.cells[(rr, c)].tile is not None:
-                    if (rr, c) not in bot_set:
-                        used_set.add((rr, c))
-                    rr -= 1
-                rr = r + 1
-                while rr < 15 and self.cells[(rr, c)].tile is not None:
-                    if (rr, c) not in bot_set:
-                        used_set.add((rr, c))
-                    rr += 1
-
-        # 3. Применяем текстуры tile_bot и tile_used
-        for r, c in bot_set:
-            tile = self.cells[(r, c)].tile
-            if tile:
-                tile.set_tile_style("bot")
-
-        for r, c in used_set:
-            tile = self.cells[(r, c)].tile
-            if tile:
-                tile.set_tile_style("used")
 
     def set_bot_thinking(self, thinking: bool):
         if thinking:
