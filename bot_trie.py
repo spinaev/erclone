@@ -7,18 +7,32 @@ ALPHABET_BY_FREQ = [
     )
 ]
 
+CHAR_BITS = {ch: (1 << idx) for idx, ch in enumerate(ALPHABET_BY_FREQ)}
+
+
+def make_fast_rack(rack_tiles) -> dict:
+    """Создаёт обычный dict со всеми буквами алфавита и '*' (без накладных расходов Counter.__missing__)."""
+    d = {ch: 0 for ch in ALPHABET_BY_FREQ}
+    d["*"] = 0
+    for ch, _ in rack_tiles:
+        d[ch] = d.get(ch, 0) + 1
+    return d
+
+
 class TrieNode:
-    __slots__ = ("children", "is_word")
+    __slots__ = ("children", "is_word", "mask")
 
     def __init__(self):
         self.children = {}
         self.is_word = False
+        self.mask = 0
+
 
 class TrieSearchMixin:
     """Миксин с базовыми алгоритмами обхода префиксного дерева и cross-checks."""
 
     def _single_cell_cross_check(self, board, r, c, is_horiz: bool):
-        """Быстрая проверка допустимых букв для одной клетки (r, c)."""
+        """Быстрая проверка допустимых букв для одной клетки (r, c) с глобальным кешем (p_str, s_str)."""
         dr, dc = (1, 0) if is_horiz else (0, 1)
         pr, pc = r - dr, c - dc
         pref = []
@@ -34,11 +48,20 @@ class TrieSearchMixin:
             nc += dc
         if not pref and not suff:
             return None
-        p_str, s_str = "".join(reversed(pref)), "".join(suff)
-        return {
+
+        p_str = "".join(reversed(pref))
+        s_str = "".join(suff)
+        key = (p_str, s_str)
+        cached = self._cross_word_cache.get(key)
+        if cached is not None:
+            return cached
+
+        res = {
             ch for ch in ALPHABET_BY_FREQ
             if self.engine.is_valid_word(p_str + ch + s_str)
         }
+        self._cross_word_cache[key] = res
+        return res
 
     def _build_left_and_extend(self, line, anchor, pos, node, partial, rack, checks, is_horiz, out):
         """Заполняет левую часть слева направо до anchor, затем расширяет вправо."""
@@ -54,15 +77,20 @@ class TrieSearchMixin:
         for ch, nxt in node.children.items():
             if allowed is not None and ch not in allowed:
                 continue
-            for key_ch in (ch, "*"):
-                if rack[key_ch] > 0:
-                    rack[key_ch] -= 1
-                    pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
-                    partial.append((r, c, ch, pts))
-                    self._build_left_and_extend(line, anchor, pos + 1, nxt, partial, rack, checks, is_horiz, out)
-                    partial.pop()
-                    rack[key_ch] += 1
-                    break
+            if rack[ch] > 0:
+                rack[ch] -= 1
+                pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
+                partial.append((r, c, ch, pts))
+                self._build_left_and_extend(line, anchor, pos + 1, nxt, partial, rack, checks, is_horiz, out)
+                partial.pop()
+                rack[ch] += 1
+            elif rack["*"] > 0:
+                rack["*"] -= 1
+                pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
+                partial.append((r, c, ch, pts))
+                self._build_left_and_extend(line, anchor, pos + 1, nxt, partial, rack, checks, is_horiz, out)
+                partial.pop()
+                rack["*"] += 1
 
     def _extend_right(self, line, pos, node, partial, rack, checks, is_horiz, anchor, out):
         if pos >= 15:
@@ -83,17 +111,22 @@ class TrieSearchMixin:
             for ch, nxt in node.children.items():
                 if allowed is not None and ch not in allowed:
                     continue
-                for key_ch in (ch, "*"):
-                    if rack[key_ch] > 0:
-                        rack[key_ch] -= 1
-                        pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
-                        partial.append((r, c, ch, pts))
-                        self._extend_right(line, pos + 1, nxt, partial, rack, checks, is_horiz, anchor, out)
-                        partial.pop()
-                        rack[key_ch] += 1
-                        break
+                if rack[ch] > 0:
+                    rack[ch] -= 1
+                    pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
+                    partial.append((r, c, ch, pts))
+                    self._extend_right(line, pos + 1, nxt, partial, rack, checks, is_horiz, anchor, out)
+                    partial.pop()
+                    rack[ch] += 1
+                elif rack["*"] > 0:
+                    rack["*"] -= 1
+                    pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
+                    partial.append((r, c, ch, pts))
+                    self._extend_right(line, pos + 1, nxt, partial, rack, checks, is_horiz, anchor, out)
+                    partial.pop()
+                    rack["*"] += 1
 
-    def _branch_before_segment_lazy(self, board, line, seg_start, anchor, pos, node, partial, rack, get_check, is_horiz, out):
+    def _branch_before_segment_lazy(self, board, line, seg_start, anchor, pos, node, partial, rack, get_check, is_horiz, out, req_mask=0):
         """Достраивает приставку перед занятым сегментом [seg_start .. anchor] и идёт вправо."""
         if pos == seg_start:
             cur = node
@@ -113,21 +146,30 @@ class TrieSearchMixin:
             return
 
         for ch, nxt in node.children.items():
+            if req_mask and (nxt.mask & req_mask) != req_mask:
+                continue
             if allowed is not None and ch not in allowed:
                 continue
-            for key_ch in (ch, "*"):
-                if rack[key_ch] > 0:
-                    rack[key_ch] -= 1
-                    pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
-                    partial.append((r, c, ch, pts))
-                    self._branch_before_segment_lazy(
-                        board, line, seg_start, anchor, pos + 1, nxt, partial, rack, get_check, is_horiz, out
-                    )
-                    partial.pop()
-                    rack[key_ch] += 1
-                    break
+            if rack[ch] > 0:
+                rack[ch] -= 1
+                pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
+                partial.append((r, c, ch, pts))
+                self._branch_before_segment_lazy(
+                    board, line, seg_start, anchor, pos + 1, nxt, partial, rack, get_check, is_horiz, out, req_mask
+                )
+                partial.pop()
+                rack[ch] += 1
+            elif rack["*"] > 0:
+                rack["*"] -= 1
+                pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
+                partial.append((r, c, ch, pts))
+                self._branch_before_segment_lazy(
+                    board, line, seg_start, anchor, pos + 1, nxt, partial, rack, get_check, is_horiz, out, req_mask
+                )
+                partial.pop()
+                rack["*"] += 1
 
-    def _branch_left_forward_lazy(self, board, line, anchor, pos, node, partial, rack, get_check, is_horiz, out):
+    def _branch_left_forward_lazy(self, board, line, anchor, pos, node, partial, rack, get_check, is_horiz, out, anc_bit=0):
         if pos == anchor:
             r_anc, c_anc = (line, anchor) if is_horiz else (anchor, line)
             nxt_anc = node.children.get(board[(r_anc, c_anc)][0])
@@ -143,19 +185,28 @@ class TrieSearchMixin:
             return
 
         for ch, nxt in node.children.items():
+            if anc_bit and not (nxt.mask & anc_bit):
+                continue
             if allowed is not None and ch not in allowed:
                 continue
-            for key_ch in (ch, "*"):
-                if rack[key_ch] > 0:
-                    rack[key_ch] -= 1
-                    pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
-                    partial.append((r, c, ch, pts))
-                    self._branch_left_forward_lazy(
-                        board, line, anchor, pos + 1, nxt, partial, rack, get_check, is_horiz, out
-                    )
-                    partial.pop()
-                    rack[key_ch] += 1
-                    break
+            if rack[ch] > 0:
+                rack[ch] -= 1
+                pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
+                partial.append((r, c, ch, pts))
+                self._branch_left_forward_lazy(
+                    board, line, anchor, pos + 1, nxt, partial, rack, get_check, is_horiz, out, anc_bit
+                )
+                partial.pop()
+                rack[ch] += 1
+            elif rack["*"] > 0:
+                rack["*"] -= 1
+                pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
+                partial.append((r, c, ch, pts))
+                self._branch_left_forward_lazy(
+                    board, line, anchor, pos + 1, nxt, partial, rack, get_check, is_horiz, out, anc_bit
+                )
+                partial.pop()
+                rack["*"] += 1
 
     def _extend_right_lazy(self, board, line, pos, node, partial, rack, get_check, is_horiz, start_pos, out):
         if pos >= 15:
@@ -176,14 +227,21 @@ class TrieSearchMixin:
             for ch, nxt in node.children.items():
                 if allowed is not None and ch not in allowed:
                     continue
-                for key_ch in (ch, "*"):
-                    if rack[key_ch] > 0:
-                        rack[key_ch] -= 1
-                        pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
-                        partial.append((r, c, ch, pts))
-                        self._extend_right_lazy(
-                            board, line, pos + 1, nxt, partial, rack, get_check, is_horiz, start_pos, out
-                        )
-                        partial.pop()
-                        rack[key_ch] += 1
-                        break
+                if rack[ch] > 0:
+                    rack[ch] -= 1
+                    pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
+                    partial.append((r, c, ch, pts))
+                    self._extend_right_lazy(
+                        board, line, pos + 1, nxt, partial, rack, get_check, is_horiz, start_pos, out
+                    )
+                    partial.pop()
+                    rack[ch] += 1
+                elif rack["*"] > 0:
+                    rack["*"] -= 1
+                    pts = RUSSIAN_BAG.get(ch, (0, 1))[1]
+                    partial.append((r, c, ch, pts))
+                    self._extend_right_lazy(
+                        board, line, pos + 1, nxt, partial, rack, get_check, is_horiz, start_pos, out
+                    )
+                    partial.pop()
+                    rack["*"] += 1

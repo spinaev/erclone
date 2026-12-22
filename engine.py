@@ -112,14 +112,10 @@ class GameEngine:
         if not placed:
             return False, "Вы не выложили ни одной буквы.", 0, []
 
-        is_first_move = len(self.board) == 0
+        board = self.board
+        is_first_move = len(board) == 0
         new_map = {(r, c): (ltr, pts) for r, c, ltr, pts in placed}
-        all_cells = set(self.board.keys()) | set(new_map.keys())
-        # Клетки, где игрок заменил заблокированную звезду (*) своей буквой:
-        replaced_stars = {
-            (r, c) for (r, c) in new_map
-            if (r, c) in self.board
-        }
+        replaced_stars = {(r, c) for (r, c) in new_map if (r, c) in board}
 
         # 1. На первом ходу должна быть задействована центральная клетка (7, 7)
         if is_first_move:
@@ -128,20 +124,37 @@ class GameEngine:
             if len(placed) < 2:
                 return False, "Первое слово должно состоять минимум из 2 букв.", 0, []
 
-        # 2. Проверка связности: все фишки на поле должны образовывать единый связный кластер
-        start_cell = (7, 7) if is_first_move else next(iter(self.board.keys()))
-        visited = {start_cell}
-        stack = [start_cell]
-        while stack:
-            r, c = stack.pop()
-            for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
-                nxt = (r + dr, c + dc)
-                if nxt in all_cells and nxt not in visited:
-                    visited.add(nxt)
-                    stack.append(nxt)
-
-        if len(visited) != len(all_cells):
-            return False, "Все буквы на поле должны быть связаны между собой.", 0, []
+        # 2. Быстрая проверка связности новых фишек с учётом мостиков через board
+        if is_first_move:
+            visited = {(7, 7)}
+            stack = [(7, 7)]
+            while stack:
+                r, c = stack.pop()
+                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                    nxt = (r + dr, c + dc)
+                    if nxt in new_map and nxt not in visited:
+                        visited.add(nxt)
+                        stack.append(nxt)
+            if len(visited) != len(new_map):
+                return False, "Все буквы на поле должны быть связаны между собой.", 0, []
+        else:
+            unvisited_new = set(new_map.keys())
+            while unvisited_new:
+                start_new = next(iter(unvisited_new))
+                unvisited_new.remove(start_new)
+                stack = [start_new]
+                touches_board = start_new in replaced_stars
+                while stack:
+                    r, c = stack.pop()
+                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                        nxt = (r + dr, c + dc)
+                        if nxt in unvisited_new:
+                            unvisited_new.remove(nxt)
+                            stack.append(nxt)
+                        elif not touches_board and nxt in board:
+                            touches_board = True
+                if not touches_board:
+                    return False, "Все буквы на поле должны быть связаны между собой.", 0, []
 
         # 3. Сбор всех образованных слов (горизонтальных и вертикальных), затронутых новым ходом
         formed = []
@@ -150,7 +163,7 @@ class GameEngine:
 
         def collect_word(start_r, start_c, dr, dc):
             r, c = start_r, start_c
-            while (r - dr, c - dc) in all_cells:
+            while (r - dr, c - dc) in new_map or (r - dr, c - dc) in board:
                 r -= dr
                 c -= dc
             span_start = (r, c, dr, dc)
@@ -160,17 +173,20 @@ class GameEngine:
 
             cells_seq = []
             has_truly_new_tile = False
-            while (r, c) in all_cells:
+            while True:
                 is_new = (r, c) in new_map
-                if is_new and (r, c) not in replaced_stars:
-                    has_truly_new_tile = True
-                ltr, pts = new_map[(r, c)] if is_new else self.board[(r, c)]
+                if is_new:
+                    if (r, c) not in replaced_stars:
+                        has_truly_new_tile = True
+                    ltr, pts = new_map[(r, c)]
+                elif (r, c) in board:
+                    ltr, pts = board[(r, c)]
+                else:
+                    break
                 cells_seq.append((r, c, ltr, pts, is_new))
                 r += dr
                 c += dc
 
-            # Слово считается составленным в этом ходу, только если в нём есть хотя бы одна
-            # фишка, поставленная на ПУСТУЮ клетку (а не только подмена звезды на ту же букву)
             if len(cells_seq) > 1 and has_truly_new_tile:
                 word_str = "".join(item[2] for item in cells_seq)
                 formed.append((word_str, cells_seq))
@@ -178,11 +194,10 @@ class GameEngine:
                     if is_new and (cr, cc) not in replaced_stars:
                         used_new_coords.add((cr, cc))
 
-        # Запускаем сбор слов только от фишек, поставленных на пустые клетки
         truly_new_placed = [(r, c, ltr, pts) for r, c, ltr, pts in placed if (r, c) not in replaced_stars]
         for r, c, _, _ in truly_new_placed:
-            collect_word(r, c, 0, 1)  # по горизонтали
-            collect_word(r, c, 1, 0)  # по вертикали
+            collect_word(r, c, 0, 1)
+            collect_word(r, c, 1, 0)
 
         if not formed or len(used_new_coords) != len(truly_new_placed):
             return False, "Каждая выложенная буква должна входить в слово.", 0, []
@@ -219,7 +234,6 @@ class GameEngine:
                         word_mult *= 3
             total_score += word_pts * word_mult
 
-        # Бонус +15 очков за использование всех 7 фишек за один ход
         if len(placed) == 7:
             total_score += 15
 

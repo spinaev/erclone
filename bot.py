@@ -1,6 +1,7 @@
 from collections import Counter
-from bot_trie import TrieNode, TrieSearchMixin
+from bot_trie import TrieNode, TrieSearchMixin, CHAR_BITS
 from bot_multiword import MultiWordMixin
+
 
 class EruditBot(TrieSearchMixin, MultiWordMixin):
     """Бот для Эрудита: быстрый поиск одиночных ходов, крестов и мульти-ходов."""
@@ -8,13 +9,22 @@ class EruditBot(TrieSearchMixin, MultiWordMixin):
     def __init__(self, engine):
         self.engine = engine
         self.root = TrieNode()
+        self._cross_word_cache = {}
         for w in engine.word_list:
             w_up = w.upper()
             if 2 <= len(w_up) <= 15:
                 node = self.root
+                path = [node]
                 for ch in w_up:
                     node = node.children.setdefault(ch, TrieNode())
+                    path.append(node)
                 node.is_word = True
+                # Проставляем битовую маску всех букв слова во все пройденные узлы-предки
+                word_mask = 0
+                for ch in w_up:
+                    word_mask |= CHAR_BITS.get(ch, 0)
+                for p_node in path:
+                    p_node.mask |= word_mask
 
     def find_best_move(self, rack_tiles: list):
         """Быстро комбинирует готовые валидные блоки (включая кресты) с максимальным счётом."""
