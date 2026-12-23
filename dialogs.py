@@ -1,3 +1,4 @@
+import re
 from PyQt5.QtCore import Qt, QEvent, QTimer
 from PyQt5.QtWidgets import (
     QDialog, QGridLayout, QPushButton, QMessageBox,
@@ -219,12 +220,17 @@ class MoveHistoryDialog(QDialog):
     def _make_clickable_html(self, text: str, words: list[str], link_color: str) -> str:
         if not words or not self.desc_loader:
             return text
-        res = text
-        for w in sorted(set(words), key=len, reverse=True):
-            w_up = w.upper()
-            link = f'<a href="{w_up}" style="color: {link_color}; text-decoration: underline;">{w_up}</a>'
-            res = res.replace(w_up, link, 1)
-        return res
+        unique_words = sorted({w.upper() for w in words if w}, key=len, reverse=True)
+        if not unique_words:
+            return text
+        pattern = re.compile(r"\b(" + "|".join(re.escape(w) for w in unique_words) + r")\b")
+        return pattern.sub(
+            lambda m: (
+                f'<a href="{m.group(1)}" style="color: {link_color}; '
+                f'text-decoration: underline;">{m.group(1)}</a>'
+            ),
+            text,
+        )
 
     def _on_word_clicked(self, word: str):
         self._show_words([word])
