@@ -1,7 +1,8 @@
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QEvent
 from PyQt5.QtWidgets import (
     QDialog, QGridLayout, QPushButton, QMessageBox,
-    QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QWidget, QFrame
+    QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QWidget, QFrame,
+    QApplication, QToolTip
 )
 
 
@@ -41,15 +42,32 @@ class BlankLetterDialog(QDialog):
         self.selected_letter = ch
         self.accept()
 
-
 class MoveHistoryDialog(QDialog):
-    """Окно истории ходов текущей партии в стиле мессенджера."""
-    def __init__(self, history: list[dict], player_score: int = 0, bot_score: int = 0, parent=None):
+    """Окно истории ходов текущей партии в стиле мессенджера с просмотром толкований."""
+    def __init__(
+        self,
+        history: list[dict],
+        player_score: int = 0,
+        bot_score: int = 0,
+        desc_loader=None,
+        parent=None,
+    ):
         super().__init__(parent)
+        self.desc_loader = desc_loader
         self.setWindowTitle("История ходов")
         self.setModal(True)
         self.setMinimumSize(460, 500)
-        self.setStyleSheet("background-color: #143638;")
+        self.setStyleSheet("""
+            MoveHistoryDialog { background-color: #143638; }
+            QToolTip {
+                background-color: #f5ebd6;
+                color: #140c05;
+                font: bold 13px Arial;
+                border: 1.5px solid #3d220a;
+                border-radius: 4px;
+                padding: 4px 8px;
+            }
+        """)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 14, 14, 14)
@@ -98,28 +116,26 @@ class MoveHistoryDialog(QDialog):
                 turn_num = item.get("turn", "")
                 text = item.get("text", "")
                 score_val = item.get("score")
+                words = item.get("words") or []
 
                 row_wrap = QHBoxLayout()
                 row_wrap.setContentsMargins(0, 0, 0, 0)
-
                 bubble = QFrame()
                 bubble_layout = QVBoxLayout(bubble)
                 bubble_layout.setContentsMargins(12, 8, 12, 8)
                 bubble_layout.setSpacing(4)
 
                 if actor == "Старт":
-                    bubble.setStyleSheet("""
-                        QFrame {
-                            background-color: #0e2628;
-                            border: 1px solid #2a5c5f;
-                            border-radius: 10px;
-                        }
-                    """)
-                    lbl = QLabel(text)
+                    bubble.setStyleSheet("QFrame { background-color: #0e2628; border: 1px solid #2a5c5f; border-radius: 10px; }")
+                    lbl = QLabel(self._make_clickable_html(text, words, "#81c784"))
+                    lbl.setTextFormat(Qt.RichText)
                     lbl.setAlignment(Qt.AlignCenter)
                     lbl.setStyleSheet("color: #c8e6c9; font: bold 13px Arial; border: none; background: transparent;")
+                    if words and self.desc_loader:
+                        lbl.setCursor(Qt.PointingHandCursor)
+                        self._bind_tooltip(lbl, "Нажмите на слово для просмотра толкования")
+                        lbl.linkActivated.connect(self._on_word_clicked)
                     bubble_layout.addWidget(lbl)
-
                     row_wrap.addStretch(1)
                     row_wrap.addWidget(bubble)
                     row_wrap.addStretch(1)
@@ -127,21 +143,12 @@ class MoveHistoryDialog(QDialog):
                     is_player = (actor == "Игрок")
                     bg_color = "#f5ebd6" if is_player else "#dfcbb0"
                     header_color = "#2e7d32" if is_player else "#b71c1c"
-                    border_color = "#3d220a"
-
                     bubble.setMaximumWidth(330)
-                    bubble.setStyleSheet(f"""
-                        QFrame {{
-                            background-color: {bg_color};
-                            border: 1.5px solid {border_color};
-                            border-radius: 10px;
-                        }}
-                    """)
+                    bubble.setStyleSheet(f"QFrame {{ background-color: {bg_color}; border: 1.5px solid #3d220a; border-radius: 10px; }}")
 
                     top_row = QHBoxLayout()
                     top_row.setContentsMargins(0, 0, 0, 0)
                     top_row.setSpacing(8)
-
                     title_txt = f"#{turn_num} {actor}" if turn_num != "" else actor
                     who_lbl = QLabel(title_txt)
                     who_lbl.setStyleSheet(f"color: {header_color}; font: bold 12px Arial; border: none; background: transparent;")
@@ -149,15 +156,28 @@ class MoveHistoryDialog(QDialog):
                     top_row.addStretch(1)
 
                     if isinstance(score_val, int) and score_val > 0:
-                        score_lbl = QLabel(f"+{score_val}")
+                        score_lbl = QLabel()
+                        score_lbl.setTextFormat(Qt.RichText)
                         score_lbl.setStyleSheet("color: #140c05; font: bold 16px Arial; border: none; background: transparent;")
+                        if words and self.desc_loader:
+                            score_lbl.setText(f'<a href="ALL" style="color: #140c05; text-decoration: underline;">+{score_val}</a>')
+                            score_lbl.setCursor(Qt.PointingHandCursor)
+                            self._bind_tooltip(score_lbl, "Показать толкования всех слов за ход")
+                            score_lbl.linkActivated.connect(lambda _, w_list=words: self._show_words(w_list))
+                        else:
+                            score_lbl.setText(f"+{score_val}")
                         top_row.addWidget(score_lbl)
 
                     bubble_layout.addLayout(top_row)
 
-                    desc_lbl = QLabel(text)
+                    desc_lbl = QLabel(self._make_clickable_html(text, words, "#140c05"))
+                    desc_lbl.setTextFormat(Qt.RichText)
                     desc_lbl.setWordWrap(True)
                     desc_lbl.setStyleSheet("color: #140c05; font: bold 13px Arial; border: none; background: transparent;")
+                    if words and self.desc_loader:
+                        desc_lbl.setCursor(Qt.PointingHandCursor)
+                        self._bind_tooltip(desc_lbl, "Нажмите на слово для просмотра толкования")
+                        desc_lbl.linkActivated.connect(self._on_word_clicked)
                     bubble_layout.addWidget(desc_lbl)
 
                     if is_player:
@@ -172,22 +192,52 @@ class MoveHistoryDialog(QDialog):
         list_layout.addStretch(1)
         scroll.setWidget(container)
         root.addWidget(scroll, 1)
-
         scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
 
         btn_close = QPushButton("Закрыть")
         btn_close.setCursor(Qt.PointingHandCursor)
-        btn_close.setStyleSheet("""
-            QPushButton {
-                background-color: #f5ebd6; color: #140c05; font: bold 14px Arial;
-                border: 2px solid #3d220a; border-radius: 5px;
-                padding: 7px 24px;
-            }
-            QPushButton:hover { background-color: #ffffff; }
-            QPushButton:pressed { background-color: #e0d0b0; }
-        """)
+        btn_close.setStyleSheet(
+            "QPushButton { background-color: #f5ebd6; color: #140c05; font: bold 14px Arial; "
+            "border: 2px solid #3d220a; border-radius: 5px; padding: 7px 24px; }"
+            "QPushButton:hover { background-color: #ffffff; }"
+        )
         btn_close.clicked.connect(self.accept)
         root.addWidget(btn_close, alignment=Qt.AlignCenter)
+
+    def _bind_tooltip(self, widget, tip_text: str):
+        widget.setProperty("_custom_tip", tip_text)
+        widget.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.ToolTip:
+            tip = obj.property("_custom_tip")
+            if tip:
+                QToolTip.showText(event.globalPos(), tip, self)
+                return True
+        return super().eventFilter(obj, event)
+
+    def _make_clickable_html(self, text: str, words: list[str], link_color: str) -> str:
+        if not words or not self.desc_loader:
+            return text
+        res = text
+        for w in sorted(set(words), key=len, reverse=True):
+            w_up = w.upper()
+            link = f'<a href="{w_up}" style="color: {link_color}; text-decoration: underline;">{w_up}</a>'
+            res = res.replace(w_up, link, 1)
+        return res
+
+    def _on_word_clicked(self, word: str):
+        self._show_words([word])
+
+    def _show_words(self, words: list[str]):
+        if not self.desc_loader or not words:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            items = [(w, *self.desc_loader(w)) for w in words]
+        finally:
+            QApplication.restoreOverrideCursor()
+        WordDescriptionsDialog(items, parent=self).exec_()
 
 def show_message(parent, title: str, text: str, icon=QMessageBox.Warning):
     msg = QMessageBox(parent)

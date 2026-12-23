@@ -8,7 +8,14 @@ from widgets import TileWidget
 class TurnLogicMixin:
     """Миксин с логикой ходов игрока/бота, добора фишек и обмена букв через мешок."""
 
-    def record_history(self, actor: str, text: str, score: int | None = None, count_turn: bool = True):
+    def record_history(
+        self,
+        actor: str,
+        text: str,
+        score: int | None = None,
+        count_turn: bool = True,
+        words: list[str] | None = None,
+    ):
         """Добавляет запись в историю текущей партии."""
         if not hasattr(self, "move_history"):
             self.move_history = []
@@ -26,6 +33,7 @@ class TurnLogicMixin:
             "actor": actor,
             "text": text,
             "score": score,
+            "words": list(words) if words else [],
         })
 
     def set_bot_thinking(self, thinking: bool):
@@ -212,7 +220,7 @@ class TurnLogicMixin:
             words_str = ", ".join(parts)
         else:
             words_str = ", ".join(w.upper() for w in formed_words)
-        self.record_history("Игрок", words_str, score=score)
+        self.record_history("Игрок", words_str, score=score, words=formed_words)
 
         for r, c, tile in placed_widgets:
             tile.locked = True
@@ -259,7 +267,7 @@ class TurnLogicMixin:
                 words_str = ", ".join(parts)
             else:
                 words_str = ", ".join(w.upper() for w in words)
-            self.record_history("Бот", words_str, score=score)
+            self.record_history("Бот", words_str, score=score, words=words)
 
             star_coords_set = set(star_coords)
             new_only_placed = [item for item in placed if (item[0], item[1]) not in star_coords_set]

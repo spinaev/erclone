@@ -178,6 +178,7 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
             getattr(self, "move_history", []),
             player_score=self.engine.player_score,
             bot_score=self.engine.bot_score,
+            desc_loader=self._get_word_description_cached,
             parent=self,
         )
         dlg.exec_()
@@ -221,7 +222,13 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         initial_tiles = self.engine.place_initial_word()
         start_word = "".join(ch for _, _, ch, _ in initial_tiles)
         if start_word:
-            self.record_history("Старт", f"Начальное слово: {start_word}", score=None, count_turn=False)
+            self.record_history(
+                "Старт",
+                f"Начальное слово: {start_word}",
+                score=None,
+                count_turn=False,
+                words=[start_word],
+            )
 
         tile_sz = self.board_widget.cell_size - 1
         for r, c, ch, pts in initial_tiles:
