@@ -8,6 +8,62 @@ from widgets import TileWidget
 class TurnLogicMixin:
     """Миксин с логикой ходов игрока/бота, добора фишек и обмена букв через мешок."""
 
+    @staticmethod
+    def _plural_moves(n: int) -> str:
+        """Склоняет слово «ход» для любого целого числа n."""
+        if 11 <= (n % 100) <= 19:
+            return f"{n} ходов"
+        rem = n % 10
+        if rem == 1:
+            return f"{n} ход"
+        if 2 <= rem <= 4:
+            return f"{n} хода"
+        return f"{n} ходов"
+
+    def _register_non_word_turn(self) -> bool:
+        """Увеличивает счётчик ходов без слов и завершает партию при достижении лимита."""
+        max_passes = getattr(self, "max_consecutive_passes", 2)
+        self.consecutive_passes = getattr(self, "consecutive_passes", 0) + 1
+        if self.consecutive_passes >= max_passes:
+            self.finish_game(f"{self._plural_moves(max_passes)} подряд без составления слов.")
+            return True
+        return False
+
+    def _player_rack_empty(self) -> bool:
+        return all(slot.tile is None for slot in self.rack_slots)
+
+    def finish_game(self, reason: str):
+        """Завершает партию без штрафов за оставшиеся фишки и объявляет победителя."""
+        if getattr(self, "game_over", False):
+            return
+        self.game_over = True
+        if hasattr(self, "btn_flag"):
+            self.btn_flag.setToolTip("Новая игра")
+        self.final_turn_pending = False
+        self.set_bot_thinking(False)
+        self.update_action_states()
+
+        p_score = self.engine.player_score
+        b_score = self.engine.bot_score
+
+        if p_score > b_score:
+            outcome = "Поздравляем! Вы победили!"
+        elif b_score > p_score:
+            outcome = "Победил робот."
+        else:
+            outcome = "Ничья!"
+
+        self.record_history(
+            "Старт",
+            f"Партия окончена ({reason}). Счёт — Вы: {p_score}, Бот: {b_score}. {outcome}",
+            score=None,
+            count_turn=False,
+        )
+
+        msg = f"{reason}\n\nВаш счёт: {p_score}\nСчёт робота: {b_score}\n\n{outcome}\n\nНачать новую партию?"
+        if ask_confirm(self, "Партия окончена", msg):
+            self.start_new_game()
+
     def record_history(
         self,
         actor: str,
@@ -77,6 +133,8 @@ class TurnLogicMixin:
 
     def toggle_swap_mode(self):
         """Первый клик по мешку открывает режим обмена; второй — меняет выбранные буквы."""
+        if getattr(self, "game_over", False):
+            return
         if not self.swap_mode:
             if self.engine.bag.remaining < 7:
                 return
@@ -90,7 +148,9 @@ class TurnLogicMixin:
                     slot.tile.setCursor(Qt.PointingHandCursor)
             self.update_action_states()
             self.record_history("Игрок", f"Обмен букв ({len(to_swap)} шт.)", score=None)
-            return
+            self.highlight_bot_move([])
+            if self._register_non_word_turn():
+                return
 
         selected_slots = [s for s in self.rack_slots if s.tile and s.tile.selected_for_swap]
         if not selected_slots:
@@ -144,6 +204,13 @@ class TurnLogicMixin:
         self.bag_badge.set_count(self.engine.bag.remaining)
 
     def update_action_states(self):
+        if getattr(self, "game_over", False):
+            self.btn_turn.set_icon_sprite("hourglass")
+            self.btn_turn.move(26, 630)
+            self.btn_turn.setToolTip("Партия окончена")
+            self.lbl_move_score.setText("")
+            self.lbl_move_score.setToolTip("")
+            return
         if self.swap_mode:
             selected_count = sum(1 for s in self.rack_slots if s.tile and s.tile.selected_for_swap)
             self.btn_turn.set_icon_sprite("hourglass")
@@ -181,14 +248,17 @@ class TurnLogicMixin:
             self.lbl_move_score.setToolTip("")
 
     def on_turn_clicked(self):
-        if self.swap_mode:
+        if self.swap_mode or getattr(self, "game_over", False):
             return
 
         placed_widgets = self.get_placed_tiles()
         if not placed_widgets:
             if ask_confirm(self, "Пропуск хода", "Действительно хотите пропустить ход?"):
                 self.record_history("Игрок", "Пропуск хода", score=None)
+                self.record_history("Игрок", "Пропуск хода", score=None)
                 self.highlight_bot_move([])
+                if self._register_non_word_turn():
+                    return
                 self.set_bot_thinking(True)
                 QTimer.singleShot(150, self.make_bot_turn)
             return
@@ -231,6 +301,10 @@ class TurnLogicMixin:
 
         self.refill_rack()
         self.update_action_states()
+        self.consecutive_passes = 0
+        if self.engine.bag.remaining == 0 and self._player_rack_empty():
+            self.final_turn_pending = True
+
         self.set_bot_thinking(True)
         QTimer.singleShot(150, self.make_bot_turn)
 
@@ -244,13 +318,24 @@ class TurnLogicMixin:
             if result is None:
                 self.highlight_bot_move([])
                 self.set_bot_thinking(False)
+
+                if getattr(self, "final_turn_pending", False):
+                    self.record_history("Бот", "Пропуск хода", score=None)
+                    self.finish_game("У вас закончились фишки, робот завершил ответный ход.")
+                    return
+
                 if self.engine.bag.remaining >= 7:
+                    swap_cnt = len(self.engine.bot_rack)
                     self.engine.bot_rack = self.engine.bag.swap(self.engine.bot_rack)
                     self.bag_badge.set_count(self.engine.bag.remaining)
                     self.record_history("Бот", f"Обмен букв ({swap_cnt} шт.)", score=None)
+                    if self._register_non_word_turn():
+                        return
                     show_message(self, "Ход робота", "Робот не нашёл подходящего слова и поменял буквы.", QMessageBox.Information)
                 else:
                     self.record_history("Бот", "Пропуск хода", score=None)
+                    if self._register_non_word_turn():
+                        return
                     show_message(self, "Ход робота", "Робот пропускает ход.", QMessageBox.Information)
                 return
 
@@ -315,5 +400,11 @@ class TurnLogicMixin:
                 self.engine.bot_rack.extend(self.engine.bag.draw(need))
 
             self.bag_badge.set_count(self.engine.bag.remaining)
+            self.consecutive_passes = 0
+
+            if getattr(self, "final_turn_pending", False):
+                self.finish_game("У вас закончились фишки, робот сделал последний ответный ход.")
+            elif self.engine.bag.remaining == 0 and len(self.engine.bot_rack) == 0:
+                self.finish_game("У робота закончились фишки в конце раунда.")
         finally:
             self.set_bot_thinking(False)

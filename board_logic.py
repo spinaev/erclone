@@ -155,7 +155,7 @@ class BoardLogicMixin:
         self.place_tile_into_slot(taken_star, orig_cell, "board", orig_pos)
 
     def handle_tile_move(self, payload: str, destination):
-        if self.swap_mode:
+        if self.swap_mode or getattr(self, "game_over", False):
             return
 
         _, _, src_type, src_pos_str = payload.split("|")

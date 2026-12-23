@@ -193,7 +193,12 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
                 self.place_tile_into_slot(tile, self.rack_slots[i], "rack", i)
 
     def confirm_surrender(self):
-        if ask_confirm(self, "Сдаться", "Вы уверены, что хотите сдаться и начать новую игру?"):
+        if getattr(self, "game_over", False):
+            if ask_confirm(self, "Новая игра", "Начать новую партию?"):
+                self.start_new_game()
+            return
+
+        if ask_confirm(self, "Сдаться", "Вы действительно хотите сдаться и начать новую партию?"):
             self.start_new_game()
 
     def start_new_game(self):
@@ -218,6 +223,12 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.score_board.set_scores(0, 0)
         self.move_history = []
         self.turn_counter = 0
+        self.game_over = False
+        if hasattr(self, "btn_flag"):
+            self.btn_flag.setToolTip("Сдаться")
+        self.final_turn_pending = False
+        self.consecutive_passes = 0
+        self.max_consecutive_passes = 4
 
         # 4. Ставим новое стартовое 7-буквенное слово по центру поля
         initial_tiles = self.engine.place_initial_word()
