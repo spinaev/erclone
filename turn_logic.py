@@ -8,6 +8,26 @@ from widgets import TileWidget
 class TurnLogicMixin:
     """Миксин с логикой ходов игрока/бота, добора фишек и обмена букв через мешок."""
 
+    def record_history(self, actor: str, text: str, score: int | None = None, count_turn: bool = True):
+        """Добавляет запись в историю текущей партии."""
+        if not hasattr(self, "move_history"):
+            self.move_history = []
+        if not hasattr(self, "turn_counter"):
+            self.turn_counter = 0
+
+        if count_turn:
+            self.turn_counter += 1
+            turn_num = self.turn_counter
+        else:
+            turn_num = ""
+
+        self.move_history.append({
+            "turn": turn_num,
+            "actor": actor,
+            "text": text,
+            "score": score,
+        })
+
     def set_bot_thinking(self, thinking: bool):
         if thinking:
             self.bot_overlay.setGeometry(self.rect())
@@ -61,6 +81,7 @@ class TurnLogicMixin:
                 if slot.tile:
                     slot.tile.setCursor(Qt.PointingHandCursor)
             self.update_action_states()
+            self.record_history("Игрок", f"Обмен букв ({len(to_swap)} шт.)", score=None)
             return
 
         selected_slots = [s for s in self.rack_slots if s.tile and s.tile.selected_for_swap]
@@ -158,6 +179,7 @@ class TurnLogicMixin:
         placed_widgets = self.get_placed_tiles()
         if not placed_widgets:
             if ask_confirm(self, "Пропуск хода", "Действительно хотите пропустить ход?"):
+                self.record_history("Игрок", "Пропуск хода", score=None)
                 self.highlight_bot_move([])
                 self.set_bot_thinking(True)
                 QTimer.singleShot(150, self.make_bot_turn)
@@ -182,6 +204,15 @@ class TurnLogicMixin:
         self.highlight_bot_move([])
         self.engine.apply_move(placed_data, score, formed_words, is_bot=False)
         self.score_board.set_scores(self.engine.player_score, self.engine.bot_score)
+        word_scores = getattr(self.engine, "last_word_scores", [])
+        if word_scores:
+            parts = [f"{w.upper()} [+{pts}]" for w, pts in word_scores]
+            if getattr(self.engine, "last_bingo_bonus", 0) > 0:
+                parts.append(f"Бонус: +{self.engine.last_bingo_bonus}")
+            words_str = ", ".join(parts)
+        else:
+            words_str = ", ".join(w.upper() for w in formed_words)
+        self.record_history("Игрок", words_str, score=score)
 
         for r, c, tile in placed_widgets:
             tile.locked = True
@@ -204,14 +235,27 @@ class TurnLogicMixin:
                 if self.engine.bag.remaining >= 7:
                     self.engine.bot_rack = self.engine.bag.swap(self.engine.bot_rack)
                     self.bag_badge.set_count(self.engine.bag.remaining)
+                    self.record_history("Бот", f"Обмен букв ({swap_cnt} шт.)", score=None)
                     show_message(self, "Ход робота", "Робот не нашёл подходящего слова и поменял буквы.", QMessageBox.Information)
                 else:
+                    self.record_history("Бот", "Пропуск хода", score=None)
                     show_message(self, "Ход робота", "Робот пропускает ход.", QMessageBox.Information)
                 return
 
             placed, score, words, used_indices, star_coords = result
             self.engine.apply_move(placed, score, words, is_bot=True)
             self.score_board.set_scores(self.engine.player_score, self.engine.bot_score)
+
+            word_scores = getattr(self.engine, "last_word_scores", [])
+            bingo_bonus = getattr(self.engine, "last_bingo_bonus", 0)
+            if word_scores:
+                parts = [f"{w.upper()} [+{pts}]" for w, pts in word_scores]
+                if bingo_bonus > 0:
+                    parts.append(f"Бонус: +{bingo_bonus}")
+                words_str = ", ".join(parts)
+            else:
+                words_str = ", ".join(w.upper() for w in words)
+            self.record_history("Бот", words_str, score=score)
 
             star_coords_set = set(star_coords)
             new_only_placed = [item for item in placed if (item[0], item[1]) not in star_coords_set]

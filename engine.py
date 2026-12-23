@@ -109,6 +109,9 @@ class GameEngine:
         Поддерживает выкладывание любого количества слов за один ход (правила русского Эрудита).
         Возвращает (ok: bool, message: str, score: int, formed_words: list).
         """
+        self.last_word_scores = []
+        self.last_bingo_bonus = 0
+
         if not placed:
             return False, "Вы не выложили ни одной буквы.", 0, []
 
@@ -217,6 +220,7 @@ class GameEngine:
 
         # 5. Подсчёт очков с учётом бонусов новых клеток
         total_score = 0
+        word_scores = []
         for word_str, cells_seq in formed:
             word_pts = 0
             word_mult = 1
@@ -232,10 +236,15 @@ class GameEngine:
                         word_mult *= 2
                     elif bonus == "3W":
                         word_mult *= 3
-            total_score += word_pts * word_mult
+            final_word_score = word_pts * word_mult
+            word_scores.append((word_str, final_word_score))
+            total_score += final_word_score
 
-        if len(placed) == 7:
-            total_score += 15
+        bingo_bonus = 15 if len(placed) == 7 else 0
+        total_score += bingo_bonus
+
+        self.last_word_scores = word_scores
+        self.last_bingo_bonus = bingo_bonus
 
         return True, "OK", total_score, [w for w, _ in formed]
 
@@ -267,8 +276,71 @@ class GameEngine:
         self.bot_score = 0
         self.bot_rack = []
 
+    def _calc_word_scores(self, placed: list) -> tuple[list[tuple[str, int]], int]:
+        """Считает очки по каждому составленному слову и бонус за 7 фишек до записи в self.board."""
+        board = self.board
+        new_map = {(r, c): (ltr, pts) for r, c, ltr, pts in placed}
+        replaced_stars = {(r, c) for (r, c) in new_map if (r, c) in board}
+        truly_new = [(r, c) for r, c, _, _ in placed if (r, c) not in replaced_stars]
+
+        checked_spans = set()
+        word_scores = []
+
+        def collect(start_r, start_c, dr, dc):
+            r, c = start_r, start_c
+            while (r - dr, c - dc) in new_map or (r - dr, c - dc) in board:
+                r -= dr
+                c -= dc
+            span_start = (r, c, dr, dc)
+            if span_start in checked_spans:
+                return
+            checked_spans.add(span_start)
+
+            cells_seq = []
+            has_truly_new = False
+            while True:
+                is_new = (r, c) in new_map
+                if is_new:
+                    if (r, c) not in replaced_stars:
+                        has_truly_new = True
+                    ltr, pts = new_map[(r, c)]
+                elif (r, c) in board:
+                    ltr, pts = board[(r, c)]
+                else:
+                    break
+                cells_seq.append((r, c, ltr, pts, is_new))
+                r += dr
+                c += dc
+
+            if len(cells_seq) > 1 and has_truly_new:
+                word_str = "".join(item[2] for item in cells_seq)
+                word_pts = 0
+                word_mult = 1
+                for cr, cc, _, pts, is_new in cells_seq:
+                    bonus = BONUS_MAP.get((cr, cc), "") if (is_new and (cr, cc) not in replaced_stars) else ""
+                    if bonus == "2L":
+                        word_pts += pts * 2
+                    elif bonus == "3L":
+                        word_pts += pts * 3
+                    else:
+                        word_pts += pts
+                        if bonus in ("2W", "ST"):
+                            word_mult *= 2
+                        elif bonus == "3W":
+                            word_mult *= 3
+                word_scores.append((word_str, word_pts * word_mult))
+
+        for r, c in truly_new:
+            collect(r, c, 0, 1)
+            collect(r, c, 1, 0)
+
+        bingo_bonus = 15 if len(truly_new) == 7 else 0
+        return word_scores, bingo_bonus
+
     def apply_move(self, placed: list, score: int, formed_words: list = [], is_bot: bool = False):
         """Фиксирует выложенные фишки на доске и начисляет очки."""
+        self.last_word_scores, self.last_bingo_bonus = self._calc_word_scores(placed)
+
         for w in formed_words:
             self.used_words.add(w.lower())
 

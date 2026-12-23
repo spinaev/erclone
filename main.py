@@ -16,7 +16,7 @@ from widgets import (
 )
 from board_logic import BoardLogicMixin
 from bot import EruditBot
-from dialogs import BlankLetterDialog, show_message, ask_confirm
+from dialogs import show_message, ask_confirm, MoveHistoryDialog
 from engine import GameEngine, RUSSIAN_BAG
 from turn_logic import TurnLogicMixin
 
@@ -100,6 +100,8 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
 
         # Табло счёта: игрок сверху, робот снизу
         self.score_board = ScoreBoard("score_vs_bot")
+        self.score_board.setToolTip("Показать историю ходов")
+        self.score_board.clicked.connect(self.show_move_history)
         self.score_board.setParent(sidebar)
         self.score_board.move(22, 8)
 
@@ -146,6 +148,15 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.bot = EruditBot(self.engine)
         self.start_new_game()
 
+    def show_move_history(self):
+        dlg = MoveHistoryDialog(
+            getattr(self, "move_history", []),
+            player_score=self.engine.player_score,
+            bot_score=self.engine.bot_score,
+            parent=self,
+        )
+        dlg.exec_()
+
     def spawn_test_tiles(self, letters_with_points):
         tile_sz = self.board_widget.cell_size - 1
         for i, (char, pts) in enumerate(letters_with_points):
@@ -175,12 +186,18 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
                 slot.tile.deleteLater()
                 slot.tile = None
 
-        # 3. Сбрасываем движок и табло счёта
+        # 3. Сбрасываем движок, табло счёта и историю ходов
         self.engine.reset()
         self.score_board.set_scores(0, 0)
+        self.move_history = []
+        self.turn_counter = 0
 
         # 4. Ставим новое стартовое 7-буквенное слово по центру поля
         initial_tiles = self.engine.place_initial_word()
+        start_word = "".join(ch for _, _, ch, _ in initial_tiles)
+        if start_word:
+            self.record_history("Старт", f"Начальное слово: {start_word}", score=None, count_turn=False)
+
         tile_sz = self.board_widget.cell_size - 1
         for r, c, ch, pts in initial_tiles:
             cell = self.cells[(r, c)]

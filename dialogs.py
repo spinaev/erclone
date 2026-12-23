@@ -1,5 +1,8 @@
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QDialog, QGridLayout, QPushButton, QMessageBox
+from PyQt5.QtWidgets import (
+    QDialog, QGridLayout, QPushButton, QMessageBox,
+    QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QWidget, QFrame
+)
 
 
 class BlankLetterDialog(QDialog):
@@ -38,6 +41,153 @@ class BlankLetterDialog(QDialog):
         self.selected_letter = ch
         self.accept()
 
+
+class MoveHistoryDialog(QDialog):
+    """Окно истории ходов текущей партии в стиле мессенджера."""
+    def __init__(self, history: list[dict], player_score: int = 0, bot_score: int = 0, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("История ходов")
+        self.setModal(True)
+        self.setMinimumSize(460, 500)
+        self.setStyleSheet("background-color: #143638;")
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 14, 14, 14)
+        root.setSpacing(10)
+
+        header = QLabel(f"Бот: {bot_score}   |   Игрок: {player_score}")
+        header.setAlignment(Qt.AlignCenter)
+        header.setStyleSheet("""
+            color: #f5ebd6;
+            font: bold 16px Arial;
+            background-color: #0e2628;
+            border: 1.5px solid #2a5c5f;
+            border-radius: 6px;
+            padding: 8px;
+        """)
+        root.addWidget(header)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("""
+            QScrollArea { background: transparent; }
+            QScrollBar:vertical {
+                background: #0e2628; width: 10px; border-radius: 5px;
+            }
+            QScrollBar::handle:vertical {
+                background: #d49552; border-radius: 5px; min-height: 24px;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
+        """)
+
+        container = QWidget()
+        container.setStyleSheet("background: transparent;")
+        list_layout = QVBoxLayout(container)
+        list_layout.setContentsMargins(4, 4, 6, 4)
+        list_layout.setSpacing(8)
+
+        if not history:
+            empty_lbl = QLabel("Ходов пока не было")
+            empty_lbl.setAlignment(Qt.AlignCenter)
+            empty_lbl.setStyleSheet("color: #a8c7c9; font: 14px Arial; padding: 20px;")
+            list_layout.addWidget(empty_lbl)
+        else:
+            for item in history:
+                actor = item.get("actor", "")
+                turn_num = item.get("turn", "")
+                text = item.get("text", "")
+                score_val = item.get("score")
+
+                row_wrap = QHBoxLayout()
+                row_wrap.setContentsMargins(0, 0, 0, 0)
+
+                bubble = QFrame()
+                bubble_layout = QVBoxLayout(bubble)
+                bubble_layout.setContentsMargins(12, 8, 12, 8)
+                bubble_layout.setSpacing(4)
+
+                if actor == "Старт":
+                    bubble.setStyleSheet("""
+                        QFrame {
+                            background-color: #0e2628;
+                            border: 1px solid #2a5c5f;
+                            border-radius: 10px;
+                        }
+                    """)
+                    lbl = QLabel(text)
+                    lbl.setAlignment(Qt.AlignCenter)
+                    lbl.setStyleSheet("color: #c8e6c9; font: bold 13px Arial; border: none; background: transparent;")
+                    bubble_layout.addWidget(lbl)
+
+                    row_wrap.addStretch(1)
+                    row_wrap.addWidget(bubble)
+                    row_wrap.addStretch(1)
+                else:
+                    is_player = (actor == "Игрок")
+                    bg_color = "#f5ebd6" if is_player else "#dfcbb0"
+                    header_color = "#2e7d32" if is_player else "#b71c1c"
+                    border_color = "#3d220a"
+
+                    bubble.setMaximumWidth(330)
+                    bubble.setStyleSheet(f"""
+                        QFrame {{
+                            background-color: {bg_color};
+                            border: 1.5px solid {border_color};
+                            border-radius: 10px;
+                        }}
+                    """)
+
+                    top_row = QHBoxLayout()
+                    top_row.setContentsMargins(0, 0, 0, 0)
+                    top_row.setSpacing(8)
+
+                    title_txt = f"#{turn_num} {actor}" if turn_num != "" else actor
+                    who_lbl = QLabel(title_txt)
+                    who_lbl.setStyleSheet(f"color: {header_color}; font: bold 12px Arial; border: none; background: transparent;")
+                    top_row.addWidget(who_lbl)
+                    top_row.addStretch(1)
+
+                    if isinstance(score_val, int) and score_val > 0:
+                        score_lbl = QLabel(f"+{score_val}")
+                        score_lbl.setStyleSheet("color: #140c05; font: bold 16px Arial; border: none; background: transparent;")
+                        top_row.addWidget(score_lbl)
+
+                    bubble_layout.addLayout(top_row)
+
+                    desc_lbl = QLabel(text)
+                    desc_lbl.setWordWrap(True)
+                    desc_lbl.setStyleSheet("color: #140c05; font: bold 13px Arial; border: none; background: transparent;")
+                    bubble_layout.addWidget(desc_lbl)
+
+                    if is_player:
+                        row_wrap.addStretch(1)
+                        row_wrap.addWidget(bubble)
+                    else:
+                        row_wrap.addWidget(bubble)
+                        row_wrap.addStretch(1)
+
+                list_layout.addLayout(row_wrap)
+
+        list_layout.addStretch(1)
+        scroll.setWidget(container)
+        root.addWidget(scroll, 1)
+
+        scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+
+        btn_close = QPushButton("Закрыть")
+        btn_close.setCursor(Qt.PointingHandCursor)
+        btn_close.setStyleSheet("""
+            QPushButton {
+                background-color: #f5ebd6; color: #140c05; font: bold 14px Arial;
+                border: 2px solid #3d220a; border-radius: 5px;
+                padding: 7px 24px;
+            }
+            QPushButton:hover { background-color: #ffffff; }
+            QPushButton:pressed { background-color: #e0d0b0; }
+        """)
+        btn_close.clicked.connect(self.accept)
+        root.addWidget(btn_close, alignment=Qt.AlignCenter)
 
 def show_message(parent, title: str, text: str, icon=QMessageBox.Warning):
     msg = QMessageBox(parent)

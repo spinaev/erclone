@@ -1,4 +1,4 @@
-from PyQt5.QtCore import Qt, QMimeData, QRect
+from PyQt5.QtCore import Qt, QMimeData, QRect, pyqtSignal
 from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QDrag, QPen, QPainterPath, QImage
 from PyQt5.QtWidgets import QApplication, QLabel, QPushButton, QFrame, QWidget, QGridLayout, QDialog
 import config
@@ -294,17 +294,25 @@ class SpriteActionButton(QPushButton):
 
 class ScoreBoard(QWidget):
     """Единое табло счёта (игрок сверху, бот снизу)."""
+    clicked = pyqtSignal()
+
     def __init__(self, sprite_name: str = "score_vs_bot", parent=None):
         super().__init__(parent)
         self.sprite_name = sprite_name
         self.player_score = 0
         self.bot_score = 0
         self.setFixedSize(92, 86)
+        self.setCursor(Qt.PointingHandCursor)
 
     def set_scores(self, player: int, bot: int):
         self.player_score = player
         self.bot_score = bot
         self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
 
     def paintEvent(self, event):
         p = QPainter(self)
