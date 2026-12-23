@@ -38,7 +38,9 @@ class TileWidget(QLabel):
         self._dragging = False
         self.selected_for_swap = False
         self.on_swap_click = None
+        self.on_board_click = None
         self.drag_start_pos = None
+        self._click_press_pos = None
         self.setFixedSize(size, size)
         self.setCursor(Qt.OpenHandCursor)
         self.render_tile()
@@ -115,10 +117,24 @@ class TileWidget(QLabel):
         self.setPixmap(pix)
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and not self.locked:
-            if self.source_type == "rack" and self.on_swap_click and self.on_swap_click(self):
-                return
-            self.drag_start_pos = event.pos()
+        if event.button() == Qt.LeftButton:
+            self._click_press_pos = event.pos()
+            if not self.locked:
+                if self.source_type == "rack" and self.on_swap_click and self.on_swap_click(self):
+                    return
+                self.drag_start_pos = event.pos()
+
+    def mouseReleaseEvent(self, event):
+        if (
+            event.button() == Qt.LeftButton
+            and not self._dragging
+            and self._click_press_pos is not None
+            and (event.pos() - self._click_press_pos).manhattanLength() < QApplication.startDragDistance()
+        ):
+            if self.source_type == "board" and self.on_board_click:
+                self.on_board_click(self)
+        self._click_press_pos = None
+        super().mouseReleaseEvent(event)
 
     def mouseMoveEvent(self, event):
         if self.locked or self.drag_start_pos is None or not (event.buttons() & Qt.LeftButton) or self._dragging:

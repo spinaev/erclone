@@ -8,6 +8,7 @@ import logging
 import os
 import socket
 import struct
+import sys
 import time
 from typing import List
 
@@ -57,7 +58,8 @@ def unpack_response(raw_line: bytes) -> str:
     try:
         decoded = base64.b64decode(line, validate=True)
     except (binascii.Error, ValueError) as exc:
-        raise ErdictError(f"Ошибка декодирования Base64: {exc}") from exc
+        server_msg = line.decode("windows-1251", errors="replace").strip()
+        raise ErdictError(f"Ответ сервера: {server_msg[:200]}") from exc
 
     if len(decoded) < 14:  # 4 байта длины + минимум 10 байт заголовка GZIP
         raise ErdictError(f"Слишком короткий пакет после Base64: {len(decoded)} байт")
@@ -112,6 +114,60 @@ def _fetch_once(lang: str, timeout: float) -> bytes:
         raise ErdictError(f"Соединение разорвано до конца строки (получено {len(raw)} байт)")
     return raw
 
+def download_description(
+    word: str,
+    lang: str = "",
+    timeout: float = 15.0,
+) -> str:
+    """Скачивает и форматирует толкование слова с сервера."""
+    clean_word = word.strip().lower()
+    if not clean_word:
+        raise ErdictError("Не указано слово для поиска толкования")
+
+    req = {
+        "e": "getdescription",
+        "w": clean_word,
+        "lang": lang,
+        "v": 486,
+    }
+    payload = ("0060" + encrypt_payload(req) + "\n").encode("ascii")
+
+    try:
+        with socket.create_connection((HOST, PORT), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall(payload)
+            chunks = []
+            while True:
+                data = sock.recv(65536)
+                if not data:
+                    break
+                chunks.append(data)
+                if b"\n" in data:
+                    break
+    except socket.timeout as exc:
+        raise ErdictError(f"Таймаут соединения с {HOST}:{PORT} ({timeout} с)") from exc
+    except OSError as exc:
+        raise ErdictError(f"Сетевая ошибка при обращении к {HOST}:{PORT}: {exc}") from exc
+
+    raw = b"".join(chunks)
+    if not raw.endswith(b"\n"):
+        raise ErdictError(f"Соединение разорвано до конца строки (получено {len(raw)} байт)")
+
+    text = unpack_response(raw)
+
+    parts = text.split("<~>")
+    if len(parts) >= 2:
+        # Последний элемент после <~> — служебный счётчик поисков ('0')
+        content_parts = [p.strip() for p in parts[:-1] if p.strip()]
+    else:
+        content_parts = [parts[0].strip()] if parts[0].strip() else []
+
+    if not content_parts:
+        return ""
+
+    raw_desc = "\n\n".join(content_parts)
+    lines = [line.strip() for line in raw_desc.split("<br>") if line.strip()]
+    return "\n".join(lines)
 
 def download_dictionary(
     out_file: str = DEFAULT_OUT_FILE,
@@ -169,8 +225,11 @@ def download_dictionary(
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     try:
-        result = download_dictionary()
-        print(f"OK: сохранено {len(result)} слов в {DEFAULT_OUT_FILE}")
+        if len(sys.argv) > 1:
+            print(download_description(sys.argv[1]))
+        else:
+            result = download_dictionary()
+            print(f"OK: сохранено {len(result)} слов в {DEFAULT_OUT_FILE}")
     except ErdictError as e:
         print(f"ERROR: {e}")
         raise SystemExit(1)

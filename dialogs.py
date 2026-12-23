@@ -235,3 +235,83 @@ def ask_confirm(parent, title: str, text: str) -> bool:
 
     msg.exec_()
     return msg.clickedButton() == btn_yes
+
+class WordDescriptionsDialog(QDialog):
+    """Окно с толкованиями слов, проходящих через выбранную букву на поле."""
+    def __init__(self, items: list[tuple[str, str, bool]], parent=None):
+        """
+        items: список кортежей (word, text, is_error)
+        """
+        super().__init__(parent)
+        self.setWindowTitle("Толкование слов")
+        self.setModal(True)
+        self.setMinimumSize(440, 380)
+        self.setStyleSheet("background-color: #143638;")
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 14, 14, 14)
+        root.setSpacing(10)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("""
+            QScrollArea { background: transparent; }
+            QScrollBar:vertical {
+                background: #0e2628; width: 10px; border-radius: 5px;
+            }
+            QScrollBar::handle:vertical {
+                background: #d49552; border-radius: 5px; min-height: 24px;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
+        """)
+
+        container = QWidget()
+        container.setStyleSheet("background: transparent;")
+        list_layout = QVBoxLayout(container)
+        list_layout.setContentsMargins(0, 0, 4, 0)
+        list_layout.setSpacing(8)
+
+        for word, desc, is_error in items:
+            card = QFrame()
+            card.setStyleSheet("""
+                QFrame {
+                    background-color: #f5ebd6;
+                    border: 1.5px solid #3d220a;
+                    border-radius: 6px;
+                }
+            """)
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(12, 8, 12, 8)
+            card_layout.setSpacing(4)
+
+            title_lbl = QLabel(word.upper())
+            title_lbl.setStyleSheet("color: #2e7d32; font: bold 15px Arial; border: none; background: transparent;")
+            card_layout.addWidget(title_lbl)
+
+            text_color = "#b71c1c" if is_error else "#140c05"
+            body_lbl = QLabel(desc)
+            body_lbl.setWordWrap(True)
+            body_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            body_lbl.setStyleSheet(f"color: {text_color}; font: 13px Arial; border: none; background: transparent;")
+            card_layout.addWidget(body_lbl)
+
+            list_layout.addWidget(card)
+
+        list_layout.addStretch(1)
+        scroll.setWidget(container)
+        root.addWidget(scroll, 1)
+
+        btn_close = QPushButton("Закрыть")
+        btn_close.setCursor(Qt.PointingHandCursor)
+        btn_close.setStyleSheet("""
+            QPushButton {
+                background-color: #f5ebd6; color: #140c05; font: bold 14px Arial;
+                border: 2px solid #3d220a; border-radius: 5px;
+                padding: 7px 24px;
+            }
+            QPushButton:hover { background-color: #ffffff; }
+            QPushButton:pressed { background-color: #e0d0b0; }
+        """)
+        btn_close.clicked.connect(self.accept)
+        root.addWidget(btn_close, alignment=Qt.AlignCenter)

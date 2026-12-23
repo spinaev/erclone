@@ -1,10 +1,90 @@
+from collections import OrderedDict
+from PyQt5.QtCore import Qt
+from PyQt5.QtWidgets import QApplication
 from engine import RUSSIAN_BAG
-from dialogs import BlankLetterDialog
+from dialogs import BlankLetterDialog, WordDescriptionsDialog
 from widgets import TileWidget
+from erdict import download_description, ErdictError
 
 
 class BoardLogicMixin:
     """Миксин с логикой доски: размещение фишек, drag-and-drop, забор звёзд и подсветка хода бота."""
+
+    MAX_DESC_CACHE = 200
+
+    def _get_word_description_cached(self, word: str) -> tuple[str, bool]:
+        """Возвращает (текст, is_error) с LRU-кешем на 200 записей (включая отсутствующие слова)."""
+        if not hasattr(self, "_desc_cache"):
+            self._desc_cache = OrderedDict()
+
+        key = word.strip().lower().replace("ё", "е")
+        if key in self._desc_cache:
+            self._desc_cache.move_to_end(key)
+            return self._desc_cache[key]
+
+        def _put_cache(val: tuple[str, bool]) -> tuple[str, bool]:
+            self._desc_cache[key] = val
+            self._desc_cache.move_to_end(key)
+            if len(self._desc_cache) > self.MAX_DESC_CACHE:
+                self._desc_cache.popitem(last=False)
+            return val
+
+        try:
+            text = download_description(key).strip()
+            if not text:
+                return _put_cache(("отсутствует в словаре", True))
+            return _put_cache((text, False))
+        except ErdictError as exc:
+            err_msg = str(exc)
+            if "Ответ сервера: -2" in err_msg or err_msg.strip() == "-2":
+                return _put_cache(("отсутствует в словаре", True))
+            return err_msg, True
+
+    def _get_words_through_cell(self, row: int, col: int) -> list[str]:
+        """Находит горизонтальное и/или вертикальное слово на поле, проходящее через (row, col)."""
+        def read_dir(dr: int, dc: int) -> str:
+            r, c = row, col
+            while (r - dr, c - dc) in self.cells and self.cells[(r - dr, c - dc)].tile is not None:
+                r -= dr
+                c -= dc
+            letters = []
+            while (r, c) in self.cells and self.cells[(r, c)].tile is not None:
+                ch = self.cells[(r, c)].tile.letter
+                if not ch or ch == "*":
+                    return ""
+                letters.append(ch)
+                r += dr
+                c += dc
+            return "".join(letters) if len(letters) > 1 else ""
+
+        words = []
+        for dr, dc in ((0, 1), (1, 0)):
+            w = read_dir(dr, dc)
+            if w and w not in words:
+                words.append(w)
+        return words
+
+    def on_board_tile_clicked(self, tile: TileWidget):
+        """По клику на фишку на поле показывает толкования всех проходящих через неё слов."""
+        if tile.source_type != "board" or not isinstance(tile.source_pos, tuple):
+            return
+
+        row, col = tile.source_pos
+        words = self._get_words_through_cell(row, col)
+        if not words:
+            return
+
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            items = []
+            for w in words:
+                desc, is_err = self._get_word_description_cached(w)
+                items.append((w, desc, is_err))
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        dlg = WordDescriptionsDialog(items, parent=self)
+        dlg.exec_()
 
     def place_tile_into_slot(self, tile: TileWidget, target_widget, target_type: str, target_pos):
         if target_widget.tile is not None and target_widget.tile is not tile:
@@ -26,6 +106,7 @@ class BoardLogicMixin:
             tile.move(ox, oy)
         tile.source_type = target_type
         tile.source_pos = target_pos
+        tile.on_board_click = self.on_board_tile_clicked if target_type == "board" else None
         tile.show()
         target_widget.tile = tile
 
