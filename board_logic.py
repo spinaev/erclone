@@ -83,7 +83,12 @@ class BoardLogicMixin:
         finally:
             QApplication.restoreOverrideCursor()
 
-        dlg = WordDescriptionsDialog(items, parent=self)
+        dlg = WordDescriptionsDialog(
+            items,
+            is_user_word_fn=self.engine.is_valid_word,
+            on_remove_word_fn=self._remove_word_from_user_dict,
+            parent=self,
+        )
         dlg.exec_()
 
     def place_tile_into_slot(self, tile: TileWidget, target_widget, target_type: str, target_pos):
@@ -412,3 +417,9 @@ class BoardLogicMixin:
             return None
         placed, score, words, used_indices = res
         return placed, score, words, used_indices, []
+
+    def _remove_word_from_user_dict(self, word: str):
+        self.engine.remove_user_word(word)
+        if getattr(self, "bot", None) is not None:
+            self.bot.clear_cache()
+        self.update_action_states()

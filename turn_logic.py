@@ -135,6 +135,7 @@ class TurnLogicMixin:
         """Первый клик по мешку открывает режим обмена; второй — меняет выбранные буквы."""
         if getattr(self, "game_over", False):
             return
+
         if not self.swap_mode:
             if self.engine.bag.remaining < 7:
                 return
@@ -147,10 +148,7 @@ class TurnLogicMixin:
                 if slot.tile:
                     slot.tile.setCursor(Qt.PointingHandCursor)
             self.update_action_states()
-            self.record_history("Игрок", f"Обмен букв ({len(to_swap)} шт.)", score=None)
-            self.highlight_bot_move([])
-            if self._register_non_word_turn():
-                return
+            return
 
         selected_slots = [s for s in self.rack_slots if s.tile and s.tile.selected_for_swap]
         if not selected_slots:
@@ -177,7 +175,11 @@ class TurnLogicMixin:
         self.bag_badge.set_count(self.engine.bag.remaining)
         self.update_action_states()
 
+        self.record_history("Игрок", f"Обмен букв ({len(to_swap)} шт.)", score=None)
         self.highlight_bot_move([])
+        if self._register_non_word_turn():
+            return
+
         self.set_bot_thinking(True)
         QTimer.singleShot(150, self.make_bot_turn)
 
@@ -276,8 +278,24 @@ class TurnLogicMixin:
         placed_data = [(r, c, tile.letter, tile.points) for r, c, tile in placed_widgets]
         ok, msg, score, formed_words = self.engine.validate_and_score_move(placed_data)
         if not ok:
-            show_message(self, "Неверный ход", msg, QMessageBox.Warning)
-            return
+            unknown = getattr(self.engine, "last_unknown_words", [])
+            if unknown:
+                words_fmt = ", ".join(f"«{w.upper()}»" for w in unknown)
+                q_text = (
+                    f"В словаре нет слова: {words_fmt}.\n\nДобавить в личный словарь и сделать ход?"
+                    if len(unknown) == 1
+                    else f"В словаре нет слов: {words_fmt}.\n\nДобавить их в личный словарь и сделать ход?"
+                )
+                if ask_confirm(self, "Неизвестное слово", q_text):
+                    for w in unknown:
+                        self.engine.add_user_word(w)
+                        if getattr(self, "bot", None) is not None:
+                            self.bot.add_word_live(w)
+                    ok, msg, score, formed_words = self.engine.validate_and_score_move(placed_data)
+                    self.update_action_states()
+            if not ok:
+                show_message(self, "Неверный ход", msg, QMessageBox.Warning)
+                return
 
         self.highlight_bot_move([])
         self.engine.apply_move(placed_data, score, formed_words, is_bot=False)

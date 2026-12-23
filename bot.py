@@ -23,6 +23,15 @@ class EruditBot(TrieSearchMixin, MultiWordMixin):
             if was_enabled:
                 gc.enable()
 
+    def add_word_live(self, word: str):
+        w_up = word.strip().upper().replace("Ё", "Е")
+        if 2 <= len(w_up) <= 15:
+            insert_gaddag_word(self.gaddag_root, w_up)
+            self._cross_word_cache.clear()
+
+    def clear_cache(self):
+        self._cross_word_cache.clear()
+
     def find_best_move(self, rack_tiles: list):
         """Быстро комбинирует готовые валидные блоки (включая кресты) с максимальным счётом."""
         if not rack_tiles:

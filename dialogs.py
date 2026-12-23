@@ -237,7 +237,17 @@ class MoveHistoryDialog(QDialog):
             items = [(w, *self.desc_loader(w)) for w in words]
         finally:
             QApplication.restoreOverrideCursor()
-        WordDescriptionsDialog(items, parent=self).exec_()
+
+        main_win = self.parent()
+        is_in_dict_fn = getattr(main_win.engine, "is_valid_word", None) if hasattr(main_win, "engine") else None
+        rm_user_fn = getattr(main_win, "_remove_word_from_user_dict", None)
+
+        WordDescriptionsDialog(
+            items,
+            is_user_word_fn=is_in_dict_fn,
+            on_remove_word_fn=rm_user_fn,
+            parent=self,
+        ).exec_()
 
 def show_message(parent, title: str, text: str, icon=QMessageBox.Warning):
     msg = QMessageBox(parent)
@@ -287,16 +297,19 @@ def ask_confirm(parent, title: str, text: str) -> bool:
     return msg.clickedButton() == btn_yes
 
 class WordDescriptionsDialog(QDialog):
-    """Окно с толкованиями слов, проходящих через выбранную букву на поле."""
-    def __init__(self, items: list[tuple[str, str, bool]], parent=None):
-        """
-        items: список кортежей (word, text, is_error)
-        """
+    """Окно с толкованиями слов с возможностью удалить слово из личного словаря."""
+    def __init__(
+        self,
+        items: list[tuple[str, str, bool]],
+        is_user_word_fn=None,
+        on_remove_word_fn=None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.setWindowTitle("Толкование слов")
         self.setModal(True)
         self.setMinimumSize(440, 380)
-        self.setStyleSheet("background-color: #143638;")
+        self.setStyleSheet("WordDescriptionsDialog { background-color: #143638; }")
 
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 14, 14, 14)
@@ -335,9 +348,34 @@ class WordDescriptionsDialog(QDialog):
             card_layout.setContentsMargins(12, 8, 12, 8)
             card_layout.setSpacing(4)
 
+            top_bar = QHBoxLayout()
+            top_bar.setContentsMargins(0, 0, 0, 0)
             title_lbl = QLabel(word.upper())
             title_lbl.setStyleSheet("color: #2e7d32; font: bold 15px Arial; border: none; background: transparent;")
-            card_layout.addWidget(title_lbl)
+            top_bar.addWidget(title_lbl)
+            top_bar.addStretch(1)
+
+            if is_user_word_fn and on_remove_word_fn and is_user_word_fn(word):
+                btn_del = QPushButton("Удалить из словаря")
+                btn_del.setCursor(Qt.PointingHandCursor)
+                btn_del.setStyleSheet("""
+                    QPushButton {
+                        background-color: #ffebee; color: #b71c1c; font: bold 11px Arial;
+                        border: 1px solid #b71c1c; border-radius: 4px; padding: 3px 8px;
+                    }
+                    QPushButton:hover { background-color: #ffcdd2; }
+                """)
+
+                def _handle_remove(_, w=word, btn=btn_del):
+                    if ask_confirm(self, "Словарь", f"Исключить слово «{w.upper()}» из словаря?"):
+                        on_remove_word_fn(w)
+                        btn.setText("Удалено из словаря")
+                        btn.setEnabled(False)
+
+                btn_del.clicked.connect(_handle_remove)
+                top_bar.addWidget(btn_del)
+
+            card_layout.addLayout(top_bar)
 
             text_color = "#b71c1c" if is_error else "#140c05"
             body_lbl = QLabel(desc)

@@ -4,7 +4,3 @@ __pycache__/
 *$py.class
 .venv/
 venv/
-
-# Aider
-.aider*
-config/

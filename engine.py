@@ -39,8 +39,36 @@ RUSSIAN_BAG = {u"А": (10, 1),
                u"Я": (3, 3),
                u"*": (3, 0)}
 
+def _write_user_word_list(file_path: str, words: list[str]):
+    """Атомарно сохраняет отсортированный список уникальных слов пользователя."""
+    unique_sorted = sorted(dict.fromkeys(w.strip().lower().replace("ё", "е") for w in words if w.strip()))
+    with open(file_path, "w", encoding="utf-8") as f:
+        if unique_sorted:
+            f.write("\n".join(unique_sorted) + "\n")
+
+def get_user_dict_dir(app_name: str = "erclone") -> str:
+    """Возвращает каталог пользовательских данных (~/.local/share/erclone) и создаёт его при необходимости."""
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    user_dir = os.path.join(base, app_name)
+    os.makedirs(user_dir, exist_ok=True)
+    return user_dir
+
+
+def _read_user_word_list(file_path: str) -> list[str]:
+    """Читает список нормализованных слов из пользовательского файла (пропуская пустые строки и # комментарии)."""
+    if not os.path.exists(file_path):
+        return []
+    words = []
+    with open(file_path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#", 1)[0].strip().lower().replace("ё", "е")
+            if line:
+                words.append(line)
+    return words
+
+
 def load_dictionary(dict_path: str = "ru_words.txt", max_age_sec: int = 86400) -> list:
-    """Скачивает словарь, если файла нет или он старше суток. Возвращает список слов в исходном порядке."""
+    """Скачивает словарь, если файла нет или он старше суток, и применяет личные inc.txt / exc.txt."""
     file_exists = os.path.exists(dict_path)
     is_outdated = True
 
@@ -51,15 +79,22 @@ def load_dictionary(dict_path: str = "ru_words.txt", max_age_sec: int = 86400) -
     if not file_exists or is_outdated:
         try:
             raw_words = download_dictionary(out_file=dict_path)
-            return list(dict.fromkeys(raw_words))
         except Exception:
             if not file_exists:
                 raise
+            with open(dict_path, "r", encoding="utf-8") as f:
+                raw_words = [line.strip() for line in f if line.strip()]
+    else:
+        with open(dict_path, "r", encoding="utf-8") as f:
+            raw_words = [line.strip() for line in f if line.strip()]
 
-    with open(dict_path, "r", encoding="utf-8") as f:
-        raw_words = [line.strip() for line in f if line.strip()]
+    user_dir = get_user_dict_dir()
+    inc_words = _read_user_word_list(os.path.join(user_dir, "inc.txt"))
+    exc_words = set(_read_user_word_list(os.path.join(user_dir, "exc.txt")))
 
-    return list(dict.fromkeys(raw_words))
+    # Сохраняем порядок базового словаря, добавляем inc.txt (если не в exc.txt) и вычитаем exc.txt
+    merged = list(dict.fromkeys(w for w in (raw_words + inc_words) if w not in exc_words))
+    return merged
 
 class TileBag:
     """Мешок с фишками."""
@@ -100,6 +135,54 @@ class GameEngine:
         self.bot_score = 0
         self.bot_rack = []
 
+    def is_user_added_word(self, word: str) -> bool:
+        """Проверяет, есть ли слово в личном файле inc.txt."""
+        w = word.strip().lower().replace("ё", "е")
+        inc_path = os.path.join(get_user_dict_dir(), "inc.txt")
+        return w in set(_read_user_word_list(inc_path))
+
+    def add_user_word(self, word: str):
+        """Добавляет слово в inc.txt (убирая из exc.txt при наличии) и в активный словарь."""
+        w = word.strip().lower().replace("ё", "е")
+        if not w:
+            return
+        user_dir = get_user_dict_dir()
+        inc_path = os.path.join(user_dir, "inc.txt")
+        exc_path = os.path.join(user_dir, "exc.txt")
+
+        inc_list = _read_user_word_list(inc_path)
+        if w not in inc_list:
+            inc_list.append(w)
+            _write_user_word_list(inc_path, inc_list)
+
+        exc_list = [x for x in _read_user_word_list(exc_path) if x != w]
+        _write_user_word_list(exc_path, exc_list)
+
+        if w not in self.words:
+            self.words.add(w)
+            self.word_list.append(w)
+
+    def remove_user_word(self, word: str):
+        """Удаляет слово из inc.txt (и добавляет в exc.txt, если оно есть в базовом словаре)."""
+        w = word.strip().lower().replace("ё", "е")
+        if not w:
+            return
+        user_dir = get_user_dict_dir()
+        inc_path = os.path.join(user_dir, "inc.txt")
+        exc_path = os.path.join(user_dir, "exc.txt")
+
+        inc_list = [x for x in _read_user_word_list(inc_path) if x != w]
+        _write_user_word_list(inc_path, inc_list)
+
+        exc_list = _read_user_word_list(exc_path)
+        if w not in exc_list:
+            exc_list.append(w)
+            _write_user_word_list(exc_path, exc_list)
+
+        self.words.discard(w)
+        if w in self.word_list:
+            self.word_list = [x for x in self.word_list if x != w]
+
     def is_valid_word(self, word: str) -> bool:
         return word.lower() in self.words
 
@@ -109,6 +192,7 @@ class GameEngine:
         Поддерживает выкладывание любого количества слов за один ход (правила русского Эрудита).
         Возвращает (ok: bool, message: str, score: int, formed_words: list).
         """
+        self.last_unknown_words = []
         self.last_word_scores = []
         self.last_bingo_bonus = 0
 
@@ -207,6 +291,7 @@ class GameEngine:
 
         # 4. Проверка всех слов по словарю и на отсутствие дублей за один ход
         seen_words_in_move = set()
+        unknown_words = []
         for word_str, _ in formed:
             w_lower = word_str.lower()
             if w_lower in seen_words_in_move:
@@ -216,7 +301,14 @@ class GameEngine:
             seen_words_in_move.add(w_lower)
 
             if not self.is_valid_word(word_str):
-                return False, f"Слова «{word_str}» нет в словаре.", 0, []
+                unknown_words.append(word_str)
+
+        if unknown_words:
+            self.last_unknown_words = unknown_words
+            if len(unknown_words) == 1:
+                return False, f"Слова «{unknown_words[0]}» нет в словаре.", 0, []
+            words_list = ", ".join(f"«{w}»" for w in unknown_words)
+            return False, f"Слов {words_list} нет в словаре.", 0, []
 
         # 5. Подсчёт очков с учётом бонусов новых клеток
         total_score = 0
