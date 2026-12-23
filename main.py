@@ -159,8 +159,9 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.engine = GameEngine("ru_words.txt")
         self.bot = None
         self.start_new_game()
+        QTimer.singleShot(400, self._start_bot_init)
 
-        # Запускаем сборку GADDAG бота в фоне сразу после открытия окна
+    def _start_bot_init(self):
         self._bot_worker = BotInitWorker(self.engine, self)
         self._bot_worker.ready.connect(self._on_bot_ready)
         self._bot_worker.start()
