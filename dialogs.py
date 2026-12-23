@@ -1,4 +1,4 @@
-from PyQt5.QtCore import Qt, QEvent
+from PyQt5.QtCore import Qt, QEvent, QTimer
 from PyQt5.QtWidgets import (
     QDialog, QGridLayout, QPushButton, QMessageBox,
     QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QWidget, QFrame,
@@ -192,7 +192,7 @@ class MoveHistoryDialog(QDialog):
         list_layout.addStretch(1)
         scroll.setWidget(container)
         root.addWidget(scroll, 1)
-        scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+        QTimer.singleShot(0, lambda: scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum()))
 
         btn_close = QPushButton("Закрыть")
         btn_close.setCursor(Qt.PointingHandCursor)
