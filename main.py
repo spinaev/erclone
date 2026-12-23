@@ -2,7 +2,7 @@
 
 import os
 import sys
-from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtCore import Qt, QTimer, QThread, pyqtSignal
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QFrame,
     QLabel, QMessageBox
@@ -34,6 +34,18 @@ def sort_rack_tiles(letters_with_points):
         return (0, spec_order, -pts, ch)
 
     return sorted(letters_with_points, key=sort_key)
+
+class BotInitWorker(QThread):
+    """Фоновый поток для сборки GADDAG-структуры EruditBot без заморозки UI."""
+    ready = pyqtSignal(object)
+
+    def __init__(self, engine, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+
+    def run(self):
+        bot = EruditBot(self.engine)
+        self.ready.emit(bot)
 
 class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
     def __init__(self):
@@ -145,8 +157,21 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
 
         # Инициализируем игровой движок и словарь
         self.engine = GameEngine("ru_words.txt")
-        self.bot = EruditBot(self.engine)
+        self.bot = None
         self.start_new_game()
+
+        # Запускаем сборку GADDAG бота в фоне сразу после открытия окна
+        self._bot_worker = BotInitWorker(self.engine, self)
+        self._bot_worker.ready.connect(self._on_bot_ready)
+        self._bot_worker.start()
+
+    def _on_bot_ready(self, bot):
+        self.bot = bot
+
+    def closeEvent(self, event):
+        if hasattr(self, "_bot_worker") and self._bot_worker.isRunning():
+            self._bot_worker.wait(2000)
+        super().closeEvent(event)
 
     def show_move_history(self):
         dlg = MoveHistoryDialog(

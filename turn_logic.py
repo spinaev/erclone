@@ -227,6 +227,10 @@ class TurnLogicMixin:
         QTimer.singleShot(150, self.make_bot_turn)
 
     def make_bot_turn(self):
+        if self.bot is None:
+            QTimer.singleShot(100, self.make_bot_turn)
+            return
+
         try:
             result = self._find_bot_move_with_stars()
             if result is None:
