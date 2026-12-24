@@ -5,11 +5,81 @@ from dialogs import (
     ask_confirm,
     ask_game_over,
     show_message,
+    HintDialog,
+    show_humiliation_dialog
 )
 from widgets import TileWidget
 
 class TurnLogicMixin:
     """Миксин с логикой ходов игрока/бота, добора фишек и обмена букв через мешок."""
+
+    def _check_humiliation_move(self, actual_score: int):
+        """Проверяет лучший ход из исходных фишек игрока и показывает диалог, если можно было набрать больше."""
+        player_rack = []
+        restored_stars = {}
+
+        for slot in self.rack_slots:
+            t = slot.tile
+            if t is None:
+                continue
+            if getattr(t, "star_board_pos", None) is not None:
+                restored_stars[t.star_board_pos] = (t.letter, 0)
+                continue
+            ltr = "*" if t.is_blank else t.letter
+            pts = 0 if t.is_blank else t.points
+            player_rack.append((ltr, pts))
+
+        for (r, c), cell in self.cells.items():
+            t = cell.tile
+            if t is None:
+                continue
+            if not cell.locked:
+                if getattr(t, "star_board_pos", None) is not None:
+                    restored_stars[t.star_board_pos] = (t.letter, 0)
+                else:
+                    ltr = "*" if t.is_blank else t.letter
+                    pts = 0 if t.is_blank else t.points
+                    player_rack.append((ltr, pts))
+            elif getattr(cell, "was_star_cell", False):
+                player_rack.append((t.letter, t.points))
+
+        if not player_rack:
+            return
+
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            res = self._find_move_with_stars(player_rack, restored_stars=restored_stars)
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        if res is None:
+            return
+
+        best_placed, best_score, best_words, _, star_coords = res
+        if best_score <= actual_score:
+            return
+
+        existing_tiles = {}
+        for (r, c), cell in self.cells.items():
+            if cell.tile is not None and cell.locked:
+                if (r, c) in restored_stars:
+                    existing_tiles[(r, c)] = (restored_stars[(r, c)][0], 0, True)
+                else:
+                    existing_tiles[(r, c)] = (cell.tile.letter, cell.tile.points, cell.tile.is_blank)
+
+        def _open_hint():
+            HintDialog(
+                existing_tiles=existing_tiles,
+                hint_placed=best_placed,
+                score=best_score,
+                words=best_words,
+                star_coords=star_coords,
+                desc_loader=self._get_word_description_cached,
+                parent=self,
+            ).exec_()
+
+        show_humiliation_dialog(self, actual_score, best_score, _open_hint)
+
     def _get_player_rack_letters(self) -> list[str]:
         letters = []
         for slot in self.rack_slots:
@@ -280,6 +350,8 @@ class TurnLogicMixin:
         if self.swap_mode or getattr(self, "game_over", False):
             return
 
+        confirm_move = getattr(self, "settings", {}).get("confirm_move", True)
+
         # Если звезда (*) была забрана с поля, но так и осталась в лотке — возвращаем её на место
         if self._get_unused_taken_star_pos() is not None:
             self.reset_taken_stars()
@@ -287,7 +359,7 @@ class TurnLogicMixin:
 
         placed_widgets = self.get_placed_tiles()
         if not placed_widgets:
-            if ask_confirm(self, "Пропуск хода", "Действительно хотите пропустить ход?"):
+            if not confirm_move or ask_confirm(self, "Пропуск хода", "Действительно хотите пропустить ход?"):
                 self.record_history("Игрок", "Пропуск хода", score=None)
                 self.highlight_bot_move([])
                 if self._register_non_word_turn():
@@ -318,12 +390,6 @@ class TurnLogicMixin:
                 show_message(self, "Неверный ход", msg, QMessageBox.Warning)
                 return
 
-        self.highlight_bot_move([])
-        self.engine.apply_move(placed_data, score, formed_words, is_bot=False)
-        stars_used = sum(1 for _, _, tile in placed_widgets if tile.is_blank)
-        if stars_used:
-            self.stats.record_star_placed("player", stars_used)
-        self.score_board.set_scores(self.engine.player_score, self.engine.bot_score)
         word_scores = getattr(self.engine, "last_word_scores", [])
         if word_scores:
             parts = [f"{w.upper()} [+{pts}]" for w, pts in word_scores]
@@ -332,6 +398,20 @@ class TurnLogicMixin:
             words_str = ", ".join(parts)
         else:
             words_str = ", ".join(w.upper() for w in formed_words)
+
+        if confirm_move:
+            if not ask_confirm(self, "Подтверждение хода", f"Сделать ход: {words_str} (+{score})?"):
+                return
+
+        if getattr(self, "settings", {}).get("humiliation_mode", False) and getattr(self, "bot", None) is not None:
+            self._check_humiliation_move(score)
+
+        self.highlight_bot_move([])
+        self.engine.apply_move(placed_data, score, formed_words, is_bot=False)
+        stars_used = sum(1 for _, _, tile in placed_widgets if tile.is_blank)
+        if stars_used:
+            self.stats.record_star_placed("player", stars_used)
+        self.score_board.set_scores(self.engine.player_score, self.engine.bot_score)
         self.record_history("Игрок", words_str, score=score, words=formed_words)
 
         for r, c, tile in placed_widgets:

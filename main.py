@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import (
     QLabel, QMessageBox, QStyle
 )
 from collections import Counter 
-from config import init_atlas
+from config import init_atlas, load_settings, save_settings
 from widgets import (
     TileWidget, BoardWidget, RackFrame, RackSlot,
     SpriteActionButton, ScoreBoard, BagBadge,
@@ -18,7 +18,8 @@ from board_logic import BoardLogicMixin
 from bot import EruditBot
 from dialogs import (
     show_message, ask_confirm, MoveHistoryDialog, GameStatsDialog,
-    BagContentsDialog, DictSearchDialog, HintDialog, HelpDialog
+    BagContentsDialog, DictSearchDialog, HintDialog, HelpDialog,
+    SettingsDialog
 )
 from engine import GameEngine, RUSSIAN_BAG
 from stats import GameStats
@@ -54,6 +55,7 @@ class BotInitWorker(QThread):
 class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
     def __init__(self):
         super().__init__()
+        self.settings = load_settings()
         self.setWindowTitle("Эрудит (PyQt5)")
         self.setStyleSheet("""
             QMainWindow {
@@ -134,21 +136,29 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.btn_dict.move(37, 238)
         self.btn_dict.clicked.connect(self.show_dict_search)
 
-        help_pix = self.style().standardIcon(QStyle.SP_DialogHelpButton).pixmap(32, 32)
+        self.btn_settings = SpriteActionButton(
+            "settings",
+            "⚙",
+            "Настройки",
+            offset=(0, 1),
+            icon_size=28,
+            parent=sidebar,
+        )
+        self.btn_settings.move(37, 306)
+        self.btn_settings.clicked.connect(self.show_settings)
+
+        help_pix = self.style().standardIcon(QStyle.SP_DialogHelpButton).pixmap(28, 28)
         self.btn_help = SpriteActionButton(
             "",
             "?",
             "Справка по управлению",
             offset=(0, 1),
-            icon_size=32,
+            icon_size=28,
             custom_pixmap=help_pix,
             parent=sidebar,
         )
-        self.btn_help.move(37, 306)
+        self.btn_help.move(37, 374)
         self.btn_help.clicked.connect(self.show_help)
-        #self.btn_recall = SpriteActionButton("check_green", "↩", "Вернуть фишки на плашку", offset=(0, 6), parent=sidebar)
-        #self.btn_recall.move(37, 306)
-        #self.btn_recall.clicked.connect(self.recall_tiles)
 
         # Мешок со счётчиком (строго над кругом)
         self.swap_mode = False
@@ -184,6 +194,12 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.stats = GameStats()
         self._bot_init_scheduled = False
         self.start_new_game()
+
+    def show_settings(self):
+        dlg = SettingsDialog(self.settings, self)
+        if dlg.exec_():
+            self.settings = dlg.result_settings
+            save_settings(self.settings)
 
     def show_help(self):
         HelpDialog(self).exec_()

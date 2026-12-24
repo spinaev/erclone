@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 from PyQt5.QtGui import QPixmap, QImage, QColor
 
 
@@ -124,9 +125,45 @@ class SpriteAtlas:
         if os.path.exists(list_bg_path):
             self.center_bg = QPixmap(list_bg_path)
 
+        settings_path = resource_path("data/settings.png")
+        if os.path.exists(settings_path):
+            self.sprites["settings"] = QPixmap(settings_path)
+
 ATLAS = None
 
 def init_atlas():
     global ATLAS
     ATLAS = SpriteAtlas()
     return ATLAS
+
+import json
+
+DEFAULT_SETTINGS = {
+    "confirm_move": True,
+    "humiliation_mode": False,
+}
+
+def get_settings_path() -> str:
+    cfg_dir = os.path.expanduser("~/.local/share/erclone")
+    os.makedirs(cfg_dir, exist_ok=True)
+    return os.path.join(cfg_dir, "settings.json")
+
+def load_settings() -> dict:
+    data = dict(DEFAULT_SETTINGS)
+    path = get_settings_path()
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data.update({k: bool(loaded[k]) for k in DEFAULT_SETTINGS if k in loaded})
+        except Exception:
+            pass
+    return data
+
+def save_settings(settings: dict) -> None:
+    data = dict(DEFAULT_SETTINGS)
+    data.update({k: bool(settings[k]) for k in DEFAULT_SETTINGS if k in settings})
+    path = get_settings_path()
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
