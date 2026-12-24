@@ -3,9 +3,259 @@ from PyQt5.QtCore import Qt, QEvent, QTimer
 from PyQt5.QtWidgets import (
     QDialog, QGridLayout, QPushButton, QMessageBox,
     QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QWidget, QFrame,
-    QApplication, QToolTip
+    QApplication, QToolTip, QTabWidget
 )
+from stats import ALPHABET_ORDER, GameStats
 
+class GameStatsDialog(QDialog):
+    """Окно статистики текущей партии и за всё время."""
+
+    def __init__(self, stats: GameStats, parent=None):
+        super().__init__(parent)
+        self.stats = stats
+        self.setWindowTitle("Статистика партии и общая сводка")
+        self.setMinimumSize(640, 560)
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #143638;
+            }
+            QLabel {
+                color: #f5ebd6;
+                font: 14px Arial;
+                background: transparent;
+            }
+            QTabWidget::pane {
+                border: 2px solid #3d220a;
+                border-radius: 6px;
+                background-color: #1b4548;
+                padding: 8px;
+            }
+            QTabBar::tab {
+                background-color: #e0d0b0;
+                color: #3d220a;
+                font: bold 14px Arial;
+                border: 2px solid #3d220a;
+                border-bottom: none;
+                border-top-left-radius: 6px;
+                border-top-right-radius: 6px;
+                padding: 8px 20px;
+                min-width: 155px;
+                margin-right: 4px;
+            }
+            QTabBar::tab:selected {
+                background-color: #f5ebd6;
+                color: #140c05;
+            }
+        """)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+
+        tabs = QTabWidget()
+        tabs.setElideMode(Qt.ElideNone)
+        tabs.tabBar().setExpanding(False)
+        tabs.addTab(self._build_tab(is_all_time=False), "Текущая партия")
+        tabs.addTab(self._build_tab(is_all_time=True), "За всё время")
+        layout.addWidget(tabs)
+
+        btn_close = QPushButton("Закрыть")
+        btn_close.setCursor(Qt.PointingHandCursor)
+        btn_close.setStyleSheet("""
+            QPushButton {
+                background-color: #f5ebd6; color: #3d220a; font: bold 14px Arial;
+                border: 2px solid #3d220a; border-radius: 5px;
+                padding: 7px 24px;
+            }
+            QPushButton:hover { background-color: #ffffff; }
+            QPushButton:pressed { background-color: #e0d0b0; }
+        """)
+        btn_close.clicked.connect(self.accept)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_row.addWidget(btn_close)
+        layout.addLayout(btn_row)
+
+    def _build_tab(self, is_all_time: bool) -> QWidget:
+        container = QWidget()
+        outer = QVBoxLayout(container)
+        outer.setContentsMargins(6, 6, 6, 6)
+        outer.setSpacing(10)
+
+        if is_all_time:
+            all_t = self.stats.all_time
+            p_data = all_t["player"]
+            b_data = all_t["bot"]
+            summary_lbl = QLabel(
+                f"Всего партий: <b>{all_t['games_played']}</b> &nbsp;|&nbsp; "
+                f"Побед игрока: <b>{all_t['player_wins']}</b> &nbsp;|&nbsp; "
+                f"Побед бота: <b>{all_t['bot_wins']}</b> &nbsp;|&nbsp; "
+                f"Ничьих: <b>{all_t['draws']}</b>"
+            )
+            summary_lbl.setAlignment(Qt.AlignCenter)
+            summary_lbl.setStyleSheet(
+                "background-color: #143638; border: 1px solid #3d220a; "
+                "border-radius: 5px; padding: 7px; font-size: 14px; color: #ffffff;"
+            )
+            outer.addWidget(summary_lbl)
+        else:
+            p_data = self.stats.current_game["player"]
+            b_data = self.stats.current_game["bot"]
+
+        # Сводная таблица событий
+        metrics_frame = QFrame()
+        metrics_frame.setStyleSheet(
+            "QFrame { background-color: #143638; border: 1px solid #3d220a; border-radius: 6px; }"
+        )
+        grid = QGridLayout(metrics_frame)
+        grid.setContentsMargins(12, 10, 12, 10)
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(6)
+
+        headers = ["Показатель", "Игрок", "Бот"]
+        for col, text in enumerate(headers):
+            lbl = QLabel(text)
+            lbl.setStyleSheet("font: bold 14px Arial; color: #ffd54f; border: none;")
+            if col > 0:
+                lbl.setAlignment(Qt.AlignCenter)
+            grid.addWidget(lbl, 0, col)
+
+        p_total_drawn = sum(p_data["drawn_tiles"].values())
+        b_total_drawn = sum(b_data["drawn_tiles"].values())
+
+        rows = [
+            ("Всего вытянуто фишек из мешка", p_total_drawn, b_total_drawn),
+            ("Выставлено звёздочек на поле", p_data["stars_placed"], b_data["stars_placed"]),
+            ("В начале хода только гласные", p_data["all_vowels_hands"], b_data["all_vowels_hands"]),
+            ("В начале хода только согласные", p_data["all_consonants_hands"], b_data["all_consonants_hands"]),
+            ("Обменов фишек через мешок", p_data["swaps_count"], b_data["swaps_count"]),
+        ]
+
+        for r_idx, (title, p_val, b_val) in enumerate(rows, start=1):
+            lbl_name = QLabel(title)
+            lbl_name.setStyleSheet("border: none; color: #f5ebd6;")
+            lbl_p = QLabel(str(p_val))
+            lbl_p.setAlignment(Qt.AlignCenter)
+            lbl_p.setStyleSheet("font: bold 14px Arial; border: none; color: #ffffff;")
+            lbl_b = QLabel(str(b_val))
+            lbl_b.setAlignment(Qt.AlignCenter)
+            lbl_b.setStyleSheet("font: bold 14px Arial; border: none; color: #ffffff;")
+            grid.addWidget(lbl_name, r_idx, 0)
+            grid.addWidget(lbl_p, r_idx, 1)
+            grid.addWidget(lbl_b, r_idx, 2)
+
+        outer.addWidget(metrics_frame)
+
+        # Заголовок таблицы выпавших букв
+        lbl_letters = QLabel("Выпавшие фишки по буквам:")
+        lbl_letters.setStyleSheet("font: bold 14px Arial; color: #ffd54f;")
+        outer.addWidget(lbl_letters)
+
+        # Прокручиваемая таблица букв
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("""
+            QScrollArea { border: 1px solid #3d220a; border-radius: 6px; background-color: #143638; }
+            QScrollArea > QWidget > QWidget { background-color: #143638; }
+        """)
+
+        letters_widget = QWidget()
+        l_grid = QGridLayout(letters_widget)
+        l_grid.setContentsMargins(10, 8, 10, 8)
+        l_grid.setHorizontalSpacing(10)
+        l_grid.setVerticalSpacing(4)
+
+        p_tiles = p_data["drawn_tiles"]
+        b_tiles = b_data["drawn_tiles"]
+        extra_chars = sorted((set(p_tiles.keys()) | set(b_tiles.keys())) - set(ALPHABET_ORDER))
+        ordered_chars = [ch for ch in ALPHABET_ORDER if ch not in extra_chars] + extra_chars
+
+        # Разбиваем алфавит на 3 колонки блоков ("Буква | Игрок | Бот") для компактности
+        cols_per_row = 3
+        per_col = (len(ordered_chars) + cols_per_row - 1) // cols_per_row
+
+        for block in range(cols_per_row):
+            base_c = block * 4
+            for offset, h_text in enumerate(("Буква", "Игрок", "Бот")):
+                h_lbl = QLabel(h_text)
+                h_lbl.setAlignment(Qt.AlignCenter)
+                h_lbl.setStyleSheet("font: bold 12px Arial; color: #ffd54f;")
+                l_grid.addWidget(h_lbl, 0, base_c + offset)
+
+        for idx, ch in enumerate(ordered_chars):
+            block = idx // per_col
+            row = (idx % per_col) + 1
+            base_c = block * 4
+
+            p_cnt = p_tiles.get(ch, 0)
+            b_cnt = b_tiles.get(ch, 0)
+
+            lbl_ch = QLabel(ch)
+            lbl_ch.setAlignment(Qt.AlignCenter)
+            lbl_ch.setStyleSheet(
+                "background-color: #f5ebd6; color: #140c05; font: bold 13px Arial; "
+                "border: 1px solid #3d220a; border-radius: 3px; min-width: 24px; padding: 1px 4px;"
+            )
+            lbl_pc = QLabel(str(p_cnt))
+            lbl_pc.setAlignment(Qt.AlignCenter)
+            lbl_pc.setStyleSheet(f"color: {'#ffffff' if p_cnt else '#8fa8a9'}; font: bold 13px Arial;")
+
+            lbl_bc = QLabel(str(b_cnt))
+            lbl_bc.setAlignment(Qt.AlignCenter)
+            lbl_bc.setStyleSheet(f"color: {'#ffffff' if b_cnt else '#8fa8a9'}; font: bold 13px Arial;")
+
+            l_grid.addWidget(lbl_ch, row, base_c)
+            l_grid.addWidget(lbl_pc, row, base_c + 1)
+            l_grid.addWidget(lbl_bc, row, base_c + 2)
+
+            if block < cols_per_row - 1:
+                sep = QFrame()
+                sep.setFrameShape(QFrame.VLine)
+                sep.setStyleSheet("color: #2c5e61;")
+                l_grid.addWidget(sep, row, base_c + 3)
+
+        scroll.setWidget(letters_widget)
+        outer.addWidget(scroll, 1)
+        return container
+
+def ask_game_over(parent, title: str, text: str, stats: GameStats) -> bool:
+    """Диалог окончания партии с кнопками 'Да', 'Нет' и 'Детали'."""
+    msg = QMessageBox(parent)
+    msg.setWindowTitle(title)
+    msg.setText(text)
+    msg.setIcon(QMessageBox.Question)
+
+    btn_yes = msg.addButton("Да", QMessageBox.YesRole)
+    btn_no = msg.addButton("Нет", QMessageBox.NoRole)
+    btn_details = msg.addButton("Детали", QMessageBox.ActionRole)
+    msg.setDefaultButton(btn_no)
+
+    msg.setStyleSheet("""
+        QMessageBox { background-color: #143638; }
+        QLabel { color: #ffffff; font: bold 18px Arial; background: transparent; }
+    """)
+    btn_tpl = """
+        QPushButton {{
+            background-color: #f5ebd6; color: {c}; font: bold 14px Arial;
+            border: 2px solid #3d220a; border-radius: 5px;
+            padding: 6px 18px; min-width: 72px;
+        }}
+        QPushButton:hover {{ background-color: #ffffff; }}
+        QPushButton:pressed {{ background-color: #e0d0b0; }}
+    """
+    btn_yes.setStyleSheet(btn_tpl.format(c="#c62828"))
+    btn_no.setStyleSheet(btn_tpl.format(c="#2e7d32"))
+    btn_details.setStyleSheet(btn_tpl.format(c="#1565c0"))
+
+    while True:
+        msg.exec_()
+        clicked = msg.clickedButton()
+        if clicked == btn_details:
+            dlg = GameStatsDialog(stats, parent)
+            dlg.exec_()
+            continue
+        return clicked == btn_yes
 
 class BlankLetterDialog(QDialog):
     """Окно выбора буквы для пустышки (*)."""

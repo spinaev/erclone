@@ -332,7 +332,7 @@ class GameEngine:
             word_scores.append((word_str, final_word_score))
             total_score += final_word_score
 
-        bingo_bonus = 15 if len(placed) == 7 else 0
+        bingo_bonus = 15 if len(truly_new_placed) == 7 else 0
         total_score += bingo_bonus
 
         self.last_word_scores = word_scores

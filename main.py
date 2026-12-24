@@ -16,8 +16,9 @@ from widgets import (
 )
 from board_logic import BoardLogicMixin
 from bot import EruditBot
-from dialogs import show_message, ask_confirm, MoveHistoryDialog
+from dialogs import show_message, ask_confirm, MoveHistoryDialog, GameStatsDialog
 from engine import GameEngine, RUSSIAN_BAG
+from stats import GameStats
 from turn_logic import TurnLogicMixin
 
 VOWELS = set("АЕИОУЫЭЮЯ")
@@ -124,6 +125,7 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
 
         self.btn_hint = SpriteActionButton("hint_on", "💡", "Подсказка хода", offset=(1, 1), parent=sidebar)
         self.btn_hint.move(37, 170)
+        #self.btn_hint.clicked.connect(lambda: GameStatsDialog(self.stats, self).exec_())
 
         self.btn_dict = SpriteActionButton("search_on", "🔍", "Проверить слово", offset=(1, 1), parent=sidebar)
         self.btn_dict.move(37, 238)
@@ -158,6 +160,7 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         # Инициализируем игровой движок и словарь
         self.engine = GameEngine("ru_words.txt")
         self.bot = None
+        self.stats = GameStats()
         self.start_new_game()
         QTimer.singleShot(400, self._start_bot_init)
 
@@ -218,8 +221,9 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
                 slot.tile.deleteLater()
                 slot.tile = None
 
-        # 3. Сбрасываем движок, табло счёта и историю ходов
+        # 3. Сбрасываем движок, статистику, табло счёта и историю ходов
         self.engine.reset()
+        self.stats.reset_game()
         self.score_board.set_scores(0, 0)
         self.move_history = []
         self.turn_counter = 0
@@ -251,25 +255,42 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
             cell.locked = True
             self.place_tile_into_slot(tile, cell, "board", (r, c))
 
-        debug_star = False
-        if not debug_star:
-            # 5. Раздаём 7 случайных фишек из мешка
-            self.spawn_test_tiles(sort_rack_tiles(self.engine.bag.draw(7)))
-            self.bag_badge.set_count(self.engine.bag.remaining)
-            self.update_action_states()
-        else:
-            # 5. Раздаём фишки (пока оставляем отладку с одной '*')
-            debug_tiles = []
+        debug_start = False
+        if debug_start:
+            # Заменяем первую букву стартового слова на '*' для проверки забора звезды
+            r0, c0, ch0, _ = initial_tiles[0]
+            self.engine.board[(r0, c0)] = (ch0, 0)
+            cell0 = self.cells[(r0, c0)]
+            cell0.tile.hide()
+            cell0.tile.deleteLater()
+            star_tile = TileWidget("*", 0, "board", (r0, c0), size=tile_sz)
+            star_tile.letter = ch0
+            star_tile.locked = True
+            star_tile.render_tile()
+            cell0.locked = True
+            self.place_tile_into_slot(star_tile, cell0, "board", (r0, c0))
+
+            # Даём игроку букву ch0 + ещё 6 букв (итого 7 фишек в руке)
+            player_start = [(ch0, 1)]
             for i, (ch, pts) in enumerate(self.engine.bag.tiles):
-                if ch == "*":
-                    debug_tiles.append(self.engine.bag.tiles.pop(i))
-                    break
-            debug_tiles.extend(self.engine.bag.draw(7 - len(debug_tiles)))
-            self.spawn_test_tiles(sort_rack_tiles(debug_tiles))
-            self.bag_badge.set_count(self.engine.bag.remaining)
-            self.update_action_states()
+                if ch != "*":
+                    player_start.append(self.engine.bag.tiles.pop(i))
+                    if len(player_start) == 7:
+                        break
+        else:
+            # Обычная раздача 7 случайных фишек из мешка
+            player_start = self.engine.bag.draw(7)
+
+        self.stats.record_drawn("player", player_start)
+        self.spawn_test_tiles(sort_rack_tiles(player_start))
+        self.bag_badge.set_count(self.engine.bag.remaining)
+        self.update_action_states()
+
+        # Проверяем руку игрока перед самым первым ходом
+        self.stats.record_turn_start_hand("player", self._get_player_rack_letters())
 
         self.engine.bot_rack = self.engine.bag.draw(7)
+        self.stats.record_drawn("bot", self.engine.bot_rack)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

@@ -1,12 +1,23 @@
 from collections import Counter
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import QApplication, QMessageBox
-from dialogs import show_message, ask_confirm
+from dialogs import (
+    ask_confirm,
+    ask_game_over,
+    show_message,
+)
 from widgets import TileWidget
-
 
 class TurnLogicMixin:
     """Миксин с логикой ходов игрока/бота, добора фишек и обмена букв через мешок."""
+    def _get_player_rack_letters(self) -> list[str]:
+        letters = []
+        for slot in self.rack_slots:
+            if slot.tile is not None:
+                letters.append("*" if slot.tile.is_blank else slot.tile.letter)
+        for _, _, tile in self.get_placed_tiles():
+            letters.append("*" if tile.is_blank else tile.letter)
+        return letters
 
     @staticmethod
     def _plural_moves(n: int) -> str:
@@ -60,8 +71,10 @@ class TurnLogicMixin:
             count_turn=False,
         )
 
+        self.stats.commit_game(p_score, b_score)
+
         msg = f"{reason}\n\nВаш счёт: {p_score}\nСчёт робота: {b_score}\n\n{outcome}\n\nНачать новую партию?"
-        if ask_confirm(self, "Партия окончена", msg):
+        if ask_game_over(self, "Партия окончена", msg, self.stats):
             self.start_new_game()
 
     def record_history(
@@ -170,6 +183,8 @@ class TurnLogicMixin:
                 t.deleteLater()
 
         new_tiles = self.engine.bag.swap(to_swap)
+        self.stats.record_swap("player")
+        self.stats.record_drawn("player", new_tiles)
         self.exit_swap_mode()
         self.spawn_test_tiles(self.sort_rack_fn(kept + new_tiles))
         self.bag_badge.set_count(self.engine.bag.remaining)
@@ -201,6 +216,7 @@ class TurnLogicMixin:
                 tile.deleteLater()
 
         new_letters = self.engine.bag.draw(empty_count)
+        self.stats.record_drawn("player", new_letters)
         all_letters = self.sort_rack_fn(remaining_letters + new_letters)
         self.spawn_test_tiles(all_letters)
         self.bag_badge.set_count(self.engine.bag.remaining)
@@ -299,6 +315,9 @@ class TurnLogicMixin:
 
         self.highlight_bot_move([])
         self.engine.apply_move(placed_data, score, formed_words, is_bot=False)
+        stars_used = sum(1 for _, _, tile in placed_widgets if tile.is_blank)
+        if stars_used:
+            self.stats.record_star_placed("player", stars_used)
         self.score_board.set_scores(self.engine.player_score, self.engine.bot_score)
         word_scores = getattr(self.engine, "last_word_scores", [])
         if word_scores:
@@ -332,6 +351,8 @@ class TurnLogicMixin:
             return
 
         try:
+            self.stats.record_turn_start_hand("bot", [ch for ch, _ in self.engine.bot_rack])
+
             result = self._find_bot_move_with_stars()
             if result is None:
                 self.highlight_bot_move([])
@@ -345,6 +366,8 @@ class TurnLogicMixin:
                 if self.engine.bag.remaining >= 7:
                     swap_cnt = len(self.engine.bot_rack)
                     self.engine.bot_rack = self.engine.bag.swap(self.engine.bot_rack)
+                    self.stats.record_swap("bot")
+                    self.stats.record_drawn("bot", self.engine.bot_rack)
                     self.bag_badge.set_count(self.engine.bag.remaining)
                     self.record_history("Бот", f"Обмен букв ({swap_cnt} шт.)", score=None)
                     if self._register_non_word_turn():
@@ -385,6 +408,7 @@ class TurnLogicMixin:
             avail_letters = {k: v for k, v in all_used_chars.items() if k != "*"}
 
             tile_sz = self.board_widget.cell_size - 1
+            bot_stars_placed = 0
             for r, c, ch, pts in placed:
                 cell = self.cells[(r, c)]
                 if (r, c) in star_coords_set:
@@ -404,10 +428,14 @@ class TurnLogicMixin:
                 tile = TileWidget("*" if is_blank_tile else ch, pts, "board", (r, c), size=tile_sz)
                 if is_blank_tile:
                     tile.letter = ch
+                    bot_stars_placed += 1
                 tile.locked = True
                 tile.render_tile()
                 cell.locked = True
                 self.place_tile_into_slot(tile, cell, "board", (r, c))
+
+            if bot_stars_placed:
+                self.stats.record_star_placed("bot", bot_stars_placed)
 
             self.highlight_bot_move([(r, c) for r, c, _, _ in new_only_placed])
 
@@ -415,7 +443,9 @@ class TurnLogicMixin:
                 self.engine.bot_rack.pop(idx)
             need = 7 - len(self.engine.bot_rack)
             if need > 0:
-                self.engine.bot_rack.extend(self.engine.bag.draw(need))
+                drawn_for_bot = self.engine.bag.draw(need)
+                self.stats.record_drawn("bot", drawn_for_bot)
+                self.engine.bot_rack.extend(drawn_for_bot)
 
             self.bag_badge.set_count(self.engine.bag.remaining)
             self.consecutive_passes = 0
@@ -426,3 +456,5 @@ class TurnLogicMixin:
                 self.finish_game("У робота закончились фишки в конце раунда.")
         finally:
             self.set_bot_thinking(False)
+            if not getattr(self, "game_over", False):
+                self.stats.record_turn_start_hand("player", self._get_player_rack_letters())
