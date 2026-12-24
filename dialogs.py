@@ -1532,3 +1532,75 @@ class HintDialog(StyledDialog):
             on_remove_word_fn=rm_user_fn,
             parent=self,
         ).exec_()
+
+class HelpDialog(StyledDialog):
+    """Окно краткой справки по управлению и элементам интерфейса."""
+
+    SECTIONS = [
+        (
+            "Игровое поле и фишки",
+            [
+                "<b>Перетаскивание (ЛКМ):</b> выкладывайте фишки из лотка на поле, переставляйте незафиксированные фишки по полю или меняйте их порядок в лотке.",
+                "<b>Правая кнопка мыши (ПКМ):</b> возвращает все незафиксированные фишки с поля обратно в лоток (или отменяет режим обмена).",
+                "<b>Клик по фишке на поле:</b> открывает окно с толкованием всех слов, проходящих через эту клетку.",
+                "<b>Звёздочка (*):</b> джокер, заменяющий любую букву (0 очков). Выставленную на поле * можно забрать в лоток, подменив её совпадающей буквой с руки.",
+            ],
+        ),
+        (
+            "Кнопки и индикаторы",
+            [
+                "<b>Зелёная галочка:</b> подтвердить ход (серый значок — ход пока невалиден; если слова нет в словаре, будет предложено добавить его в личный словарь).",
+                "<b>Лампочка:</b> показать подсказку лучшего хода на уменьшенной копии доски без изменения текущей раскладки.",
+                "<b>Лупа:</b> поиск по словарю в трёх режимах — по маске (* и ?), регулярным выражениям и анаграммам из заданных букв.",
+                "<b>Белый флаг:</b> сдаться и завершить текущую партию (после окончания партии запускает новую игру).",
+                "<b>Мешок:</b> ЛКМ — обмен выбранных фишек с пропуском хода (доступно при остатке ≥ 7 фишек); ПКМ — просмотр оставшихся в мешке букв.",
+                "<b>Табло счёта:</b> клик открывает историю ходов партии с возможностью посмотреть толкования слов.",
+            ],
+        ),
+    ]
+
+    def __init__(self, parent=None):
+        super().__init__(
+            window_title="Справка по управлению",
+            header_title="УПРАВЛЕНИЕ И ИНТЕРФЕЙС",
+            min_size=(540, 520),
+            margins=(20, 18, 20, 18),
+            spacing=12,
+            parent=parent,
+        )
+
+        scroll, list_layout = make_styled_scroll_area(content_margins=(0, 0, 4, 0), spacing=10)
+
+        for section_title, bullets in self.SECTIONS:
+            card = QFrame()
+            card.setStyleSheet(f"""
+                QFrame {{
+                    background-color: {PARCHMENT_BG};
+                    border: 1.5px solid {WOOD_DARK};
+                    border-radius: 8px;
+                }}
+            """)
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(14, 10, 14, 10)
+            card_layout.setSpacing(6)
+
+            hdr = QLabel(section_title)
+            hdr.setStyleSheet(
+                "color: #2e7d32; font: bold 15px Arial; border: none; background: transparent;"
+            )
+            card_layout.addWidget(hdr)
+
+            for text in bullets:
+                item_lbl = QLabel(f"• {text}")
+                item_lbl.setWordWrap(True)
+                item_lbl.setTextFormat(Qt.RichText)
+                item_lbl.setStyleSheet(
+                    f"color: {INK_DARK}; font: 13px Arial; border: none; background: transparent;"
+                )
+                card_layout.addWidget(item_lbl)
+
+            list_layout.addWidget(card)
+
+        list_layout.addStretch(1)
+        self.main_layout.addWidget(scroll, 1)
+        self.add_close_footer("ЗАКРЫТЬ")

@@ -259,12 +259,15 @@ class RackSlot(QFrame):
 
 class SpriteActionButton(QPushButton):
     """Круглая деревянная кнопка с наложенной иконкой из спрайтов."""
-    def __init__(self, icon_name: str, fallback_text: str, tooltip: str, offset=(0, 0), has_round_bg=True, icon_size=34, parent=None):
+    def __init__(self, icon_name: str, fallback_text: str, tooltip: str, offset=(0, 0),
+                 has_round_bg=True, icon_size=34,
+                 custom_pixmap: QPixmap | None = None, parent=None):
         super().__init__(parent)
         self.icon_name = icon_name
         self.offset = offset
         self.has_round_bg = has_round_bg
         self.icon_size = icon_size
+        self.custom_pixmap = custom_pixmap
         self.fallback_text = fallback_text
         self._sync_size()
         self.setToolTip(tooltip)
@@ -296,7 +299,7 @@ class SpriteActionButton(QPushButton):
             if bg:
                 p.drawPixmap(self.rect(), bg)
 
-        ico = get_sprite(self.icon_name)
+        ico = get_sprite(self.icon_name) or self.custom_pixmap
         if ico:
             shift = 2 if self.isDown() else 0
             dx, dy = self.offset
