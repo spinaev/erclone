@@ -140,6 +140,8 @@ class BoardLogicMixin:
         sub_tile = orig_cell.tile
         if sub_tile and sub_tile is not taken_star:
             orig_cell.tile = None
+            sub_tile.locked = False
+            sub_tile.render_tile()
             target_idx = sub_tile.last_rack_pos
             if (
                 target_idx is None
@@ -230,6 +232,8 @@ class BoardLogicMixin:
                 dst_widget.tile = None
                 src_widget.tile = None
 
+                tile.locked = True
+                tile.render_tile()
                 self.place_tile_into_slot(tile, dst_widget, "board", dst_pos)
                 self.place_tile_into_slot(existing_tile, src_widget, "rack", src_pos)
                 self.update_action_states()
