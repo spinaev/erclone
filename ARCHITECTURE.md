@@ -9,12 +9,12 @@
 * **`stats.py`**: `VOWELS`, `ALPHABET_ORDER`, `GameStats` — сбор статистики текущей партии и сохранение накопительной статистики за всё время в `~/.local/share/erclone/stats.json`.
 * **`bot_trie.py`**: `ALPHABET_BY_FREQ`, `GADDAG_SEP` (`'>'`), `make_fast_rack(...)`, `insert_gaddag_word(...)`, `TrieSearchMixin` (обход GADDAG и `_cross_word_cache`).
 * **`bot_multiword.py`**: `MultiWordMixin` (`_generate_valid_blocks`, `_build_cross_blocks`, `_extend_valid_blocks_with_branches`, `_try_finish_7_tiles`).
-* **`bot.py`**: `EruditBot(TrieSearchMixin, MultiWordMixin)` — сборка `gaddag_root` (вложенные `dict`), обновление на лету (`add_word_live`, `clear_cache`) и поиск лучшего хода `find_best_move(rack)`.
-* **`widgets.py`**: `TileWidget` (`on_swap_click`, `on_board_click`), `BoardCell`, `BoardWidget`, `RackFrame`, `RackSlot`, `SpriteActionButton`, кликабельный `ScoreBoard` (`clicked = pyqtSignal()`), `BagBadge`, `CenterAreaWidget`, `SidebarFrame`.
+* **`bot.py`**: `EruditBot(TrieSearchMixin, MultiWordMixin)` — сборка `gaddag_root` (вложенные `dict`) с периодической отдачей GIL (`time.sleep(0.001)` каждые 2500 слов), обновление на лету (`add_word_live`, `clear_cache`) и поиск лучшего хода `find_best_move(rack)`.
+* **`widgets.py`**: `TileWidget` (`on_swap_click`, `on_board_click`, контрастный красный угловой бейдж для `*`), `BoardCell`, `BoardWidget`, `RackFrame`, `RackSlot`, `SpriteActionButton`, кликабельный `ScoreBoard` (`clicked = pyqtSignal()`), `BagBadge`, `CenterAreaWidget`, `SidebarFrame`.
 * **`dialogs.py`**: `BlankLetterDialog`, `MoveHistoryDialog`, `WordDescriptionsDialog` (с кнопкой «Удалить из словаря»), `GameStatsDialog`, `show_message`, `ask_confirm`, `ask_game_over` (с кнопкой «Детали»).
 * **`board_logic.py`**: `BoardLogicMixin` — drag-and-drop (блокируется при `swap_mode` / `game_over`), возврат фишек, забор звёзд (`reset_taken_stars`, `_find_bot_move_with_stars`), подсветка хода бота (`highlight_bot_move`), просмотр толкований по клику на поле (`on_board_tile_clicked`, `_get_words_through_cell`, `_get_word_description_cached`, `_remove_word_from_user_dict`).
 * **`turn_logic.py`**: `TurnLogicMixin` — ходы игрока и бота (`on_turn_clicked` с добавлением новых слов в `inc.txt`, `make_bot_turn`), оверлей (`set_bot_thinking`), добор (`refill_rack`), обмен через мешок (`toggle_swap_mode`), история ходов (`record_history`), сбор событий статистики (`_get_player_rack_letters`) и завершение партии (`finish_game`, `_register_non_word_turn`, `_player_rack_empty`).
-* **`main.py`**: `BotInitWorker(QThread)`, `EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin)`, `show_move_history`, `confirm_surrender`, `start_new_game`, `sort_rack_tiles` и точка входа.
+* **`main.py`**: `BotInitWorker(QThread)`, `EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin)` (отложенный запуск воркера из `showEvent`), `show_move_history`, `confirm_surrender`, `start_new_game`, `sort_rack_tiles` и точка входа.
 * **`test_bot.py`**: тесты бота на 16 позициях.
 
 ## 2. Ключевые структуры данных и контракты
@@ -38,11 +38,11 @@
 * **Спрайты `ATLAS.sprites`**: `tile_wood`, `tile_locked`, `tile_used`, `tile_bot`, `tile_swap`; `hourglass`, `hint_on`, `search_on`, `check_dark`, `check_green`, `btn_round`, `btn_round_pressed`, `flag_white`, `score_vs_bot`; `bag_red`, `bag_red_open`, `bag_grey`.
 
 ## 3. Реализованные правила и механики
-1. **Фоновая инициализация бота (`BotInitWorker`)**: сборка `EruditBot` запускается в `QThread` с задержкой после отрисовки окна; при раннем ходе `make_bot_turn()` ждёт готовности через `QTimer`.
+1. **Фоновая инициализация бота (`BotInitWorker`)**: сборка `EruditBot` запускается в `QThread` (`QThread.LowPriority`) из `showEvent` после `QApplication.processEvents()`; внутри цикла сборки каждые 2500 слов выполняется `time.sleep(0.001)` для отдачи GIL, чтобы UI не замирал; при раннем ходе `make_bot_turn()` ждёт готовности через `QTimer`.
 2. **Старт партии (`start_new_game`)**: в ряд `7` (столбцы `4..10`) ставится случайное 7-буквенное слово (записывается в `used_words` и историю); игроку и боту раздаётся по 7 фишек, лоток игрока сортируется (`sort_rack_tiles`).
 3. **Мульти-слова и уникальность**: каждое слово засчитывается один раз за партию (`engine.used_words`); бонус `+15` даётся только за 7 новых фишек (`truly_new_placed`, подменённые на поле `*` в это число не входят).
 4. **Редактирование словаря на лету (`inc.txt` / `exc.txt`)**: при попытке игрока сделать ход с отсутствующими в словаре словами (`last_unknown_words`) предлагается добавить их в личный словарь (`inc.txt`, `bot.add_word_live`) и сразу засчитать ход; в окне толкований для любого слова из словаря доступна кнопка «Удалить из словаря» (`exc.txt`, `bot.clear_cache`).
-5. **Подсветка хода бота (`highlight_bot_move`)**: новые буквы — `tile_bot`, задействованные буквы старых слов — `tile_used`; сбрасывается при следующем ходе/пропуске игрока.
+5. **Подсветка хода бота и отображение звёзд (`highlight_bot_move`, `TileWidget.render_tile`)**: новые буквы — `tile_bot`, задействованные буквы старых слов — `tile_used` (сбрасывается при следующем ходе/пропуске игрока); пустышки (`*`) с назначенной буквой выделяются в левом верхнем углу красным круглым бейджем (`#ff0000`) со светлой обводкой и белой `*`.
 6. **Забор звезды (`*`) с поля**: игрок может подменить заблокированную `*` совпадающей буквой с обязательным использованием `*` в том же ходу (`reset_taken_stars` при отмене/ПКМ); бот (`_find_bot_move_with_stars`) делает это автоматически.
 7. **Обмен через мешок (`BagBadge` / `toggle_swap_mode`)**: доступен при `bag.remaining >= 7`; передаёт ход боту и увеличивает `consecutive_passes`.
 8. **Завершение партии (`finish_game` / `ask_game_over`)**: оставшиеся фишки из счёта не вычитаются; соблюдается равное число ходов (`final_turn_pending` при пустом лотке игрока или завершение сразу после опустошения лотка бота); партия также завершается при `consecutive_passes >= max_consecutive_passes`. В диалоге окончания партии доступна кнопка «Детали» (`GameStatsDialog`).
@@ -53,7 +53,6 @@
 
 ## 4. Что ещё не реализовано (план)
 * Показ оставшегося в мешке.
-* Сделать «поярче» звезду на поле.
 * Доделать логику подсчёта/завершения хода при наличии на руках забранной с поля звезды.
 * Кнопка подсказки хода (`btn_hint` -> `hint_on`).
 * Кнопка проверки слова по словарю (`btn_dict` -> `search_on`).

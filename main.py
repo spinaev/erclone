@@ -161,13 +161,20 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.engine = GameEngine("ru_words.txt")
         self.bot = None
         self.stats = GameStats()
+        self._bot_init_scheduled = False
         self.start_new_game()
-        QTimer.singleShot(400, self._start_bot_init)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._bot_init_scheduled:
+            self._bot_init_scheduled = True
+            QApplication.processEvents()
+            QTimer.singleShot(80, self._start_bot_init)
 
     def _start_bot_init(self):
         self._bot_worker = BotInitWorker(self.engine, self)
         self._bot_worker.ready.connect(self._on_bot_ready)
-        self._bot_worker.start()
+        self._bot_worker.start(QThread.LowPriority)
 
     def _on_bot_ready(self, bot):
         self.bot = bot
@@ -257,29 +264,25 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
 
         debug_start = False
         if debug_start:
-            # Заменяем первую букву стартового слова на '*' для проверки забора звезды
-            r0, c0, ch0, _ = initial_tiles[0]
-            self.engine.board[(r0, c0)] = (ch0, 0)
-            cell0 = self.cells[(r0, c0)]
-            cell0.tile.hide()
-            cell0.tile.deleteLater()
-            star_tile = TileWidget("*", 0, "board", (r0, c0), size=tile_sz)
-            star_tile.letter = ch0
-            star_tile.locked = True
-            star_tile.render_tile()
-            cell0.locked = True
-            self.place_tile_into_slot(star_tile, cell0, "board", (r0, c0))
-
-            # Даём игроку букву ch0 + ещё 6 букв (итого 7 фишек в руке)
-            player_start = [(ch0, 1)]
+            # Игроку: 1 звезда '*' + 6 обычных фишек
+            player_start = [("*", 0)]
             for i, (ch, pts) in enumerate(self.engine.bag.tiles):
                 if ch != "*":
                     player_start.append(self.engine.bag.tiles.pop(i))
                     if len(player_start) == 7:
                         break
+
+            # Боту: 1 звезды '*' + 6 обычных фишек, чтобы он сразу выложил '*' на поле
+            bot_start = [("*", 0)]
+            for i, (ch, pts) in enumerate(self.engine.bag.tiles):
+                if ch != "*":
+                    bot_start.append(self.engine.bag.tiles.pop(i))
+                    if len(bot_start) == 7:
+                        break
         else:
-            # Обычная раздача 7 случайных фишек из мешка
+            # Обычная раздача по 7 случайных фишек из мешка
             player_start = self.engine.bag.draw(7)
+            bot_start = self.engine.bag.draw(7)
 
         self.stats.record_drawn("player", player_start)
         self.spawn_test_tiles(sort_rack_tiles(player_start))
@@ -289,7 +292,7 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         # Проверяем руку игрока перед самым первым ходом
         self.stats.record_turn_start_hand("player", self._get_player_rack_letters())
 
-        self.engine.bot_rack = self.engine.bag.draw(7)
+        self.engine.bot_rack = bot_start
         self.stats.record_drawn("bot", self.engine.bot_rack)
 
     def resizeEvent(self, event):

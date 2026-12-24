@@ -1,4 +1,5 @@
 import gc
+import time
 from collections import Counter
 from bot_trie import insert_gaddag_word, TrieSearchMixin
 from bot_multiword import MultiWordMixin
@@ -15,10 +16,12 @@ class EruditBot(TrieSearchMixin, MultiWordMixin):
         if was_enabled:
             gc.disable()
         try:
-            for w in engine.word_list:
+            for idx, w in enumerate(engine.word_list):
                 w_up = w.upper()
                 if 2 <= len(w_up) <= 15:
                     insert_gaddag_word(self.gaddag_root, w_up)
+                if idx % 2500 == 2499:
+                    time.sleep(0.001)
         finally:
             if was_enabled:
                 gc.enable()

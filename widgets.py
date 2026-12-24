@@ -94,15 +94,19 @@ class TileWidget(QLabel):
         p.setPen(QColor("#140c05"))
         p.drawText(txt_rect, Qt.AlignCenter, self.letter)
 
-        # Красная звёздочка в левом верхнем углу, если это пустышка с выбранной буквой
+        # Контрастный угловой бейдж со звёздочкой, если это пустышка с выбранной буквой
         if self.is_blank and self.letter != "*":
-            star_font = QFont("Arial", max(10, int(self.width() * 0.36)), QFont.Bold)
+            badge_sz = max(13, int(self.width() * 0.34))
+            badge_rect = QRect(2, 2, badge_sz, badge_sz)
+
+            p.setBrush(QColor("#ff0000"))
+            p.setPen(QPen(QColor("#fff6d6"), 1.5))
+            p.drawEllipse(badge_rect)
+
+            star_font = QFont("Arial", max(9, int(badge_sz * 0.85)), QFont.Bold)
             p.setFont(star_font)
-            star_rect = QRect(3, 0, self.width() // 2, self.height() // 2)
-            p.setPen(QColor(255, 245, 225, 200))
-            p.drawText(star_rect.adjusted(1, 1, 1, 1), Qt.AlignLeft | Qt.AlignTop, "*")
-            p.setPen(QColor("#d32f2f"))
-            p.drawText(star_rect, Qt.AlignLeft | Qt.AlignTop, "*")
+            p.setPen(QColor("#ffffff"))
+            p.drawText(badge_rect.adjusted(0, 2, 0, 1), Qt.AlignCenter, "*")
 
         # Очки в правом нижнем углу
         if self.points > 0:
