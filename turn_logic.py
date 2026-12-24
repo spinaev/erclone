@@ -221,6 +221,13 @@ class TurnLogicMixin:
         self.spawn_test_tiles(all_letters)
         self.bag_badge.set_count(self.engine.bag.remaining)
 
+    def _get_unused_taken_star_pos(self):
+        """Возвращает координаты (r, c) забранной с поля звезды, если она всё ещё в лотке, иначе None."""
+        for slot in self.rack_slots:
+            if slot.tile and getattr(slot.tile, "star_board_pos", None) is not None:
+                return slot.tile.star_board_pos
+        return None
+
     def update_action_states(self):
         if getattr(self, "game_over", False):
             self.btn_turn.set_icon_sprite("hourglass")
@@ -242,7 +249,11 @@ class TurnLogicMixin:
             )
             return
 
-        placed_widgets = self.get_placed_tiles()
+        unused_star_pos = self._get_unused_taken_star_pos()
+        placed_widgets = [
+            item for item in self.get_placed_tiles()
+            if (item[0], item[1]) != unused_star_pos
+        ]
         if placed_widgets:
             self.btn_turn.set_icon_sprite("check_green")
             self.btn_turn.move(20, 638)
@@ -269,10 +280,14 @@ class TurnLogicMixin:
         if self.swap_mode or getattr(self, "game_over", False):
             return
 
+        # Если звезда (*) была забрана с поля, но так и осталась в лотке — возвращаем её на место
+        if self._get_unused_taken_star_pos() is not None:
+            self.reset_taken_stars()
+            self.update_action_states()
+
         placed_widgets = self.get_placed_tiles()
         if not placed_widgets:
             if ask_confirm(self, "Пропуск хода", "Действительно хотите пропустить ход?"):
-                self.record_history("Игрок", "Пропуск хода", score=None)
                 self.record_history("Игрок", "Пропуск хода", score=None)
                 self.highlight_bot_move([])
                 if self._register_non_word_turn():
@@ -280,16 +295,6 @@ class TurnLogicMixin:
                 self.set_bot_thinking(True)
                 QTimer.singleShot(150, self.make_bot_turn)
             return
-
-        for slot in self.rack_slots:
-            if slot.tile and getattr(slot.tile, "star_board_pos", None) is not None:
-                show_message(
-                    self,
-                    "Неверный ход",
-                    "Звезду (*), забранную с поля, обязательно нужно использовать в этом же ходу.",
-                    QMessageBox.Warning,
-                )
-                return
 
         placed_data = [(r, c, tile.letter, tile.points) for r, c, tile in placed_widgets]
         ok, msg, score, formed_words = self.engine.validate_and_score_move(placed_data)

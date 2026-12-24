@@ -13,7 +13,7 @@
 * **`widgets.py`**: `TileWidget` (`on_swap_click`, `on_board_click`, контрастный красный угловой бейдж для `*`), `BoardCell`, `BoardWidget`, `RackFrame`, `RackSlot`, `SpriteActionButton`, кликабельный `ScoreBoard` (`clicked = pyqtSignal()`), `BagBadge`, `CenterAreaWidget`, `SidebarFrame`.
 * **`dialogs.py`**: `BlankLetterDialog`, `MoveHistoryDialog`, `WordDescriptionsDialog` (с кнопкой «Удалить из словаря»), `GameStatsDialog`, `show_message`, `ask_confirm`, `ask_game_over` (с кнопкой «Детали»).
 * **`board_logic.py`**: `BoardLogicMixin` — drag-and-drop (блокируется при `swap_mode` / `game_over`), возврат фишек, забор звёзд (`reset_taken_stars`, `_find_bot_move_with_stars`), подсветка хода бота (`highlight_bot_move`), просмотр толкований по клику на поле (`on_board_tile_clicked`, `_get_words_through_cell`, `_get_word_description_cached`, `_remove_word_from_user_dict`).
-* **`turn_logic.py`**: `TurnLogicMixin` — ходы игрока и бота (`on_turn_clicked` с добавлением новых слов в `inc.txt`, `make_bot_turn`), оверлей (`set_bot_thinking`), добор (`refill_rack`), обмен через мешок (`toggle_swap_mode`), история ходов (`record_history`), сбор событий статистики (`_get_player_rack_letters`) и завершение партии (`finish_game`, `_register_non_word_turn`, `_player_rack_empty`).
+* **`turn_logic.py`**: `TurnLogicMixin` — ходы игрока и бота (`on_turn_clicked` с добавлением новых слов в `inc.txt` и автосбросом неиспользованной `*`, `make_bot_turn`), оверлей (`set_bot_thinking`), добор (`refill_rack`), обмен через мешок (`toggle_swap_mode`), история ходов (`record_history`), обновление индикаторов (`update_action_states`, `_get_unused_taken_star_pos`), сбор событий статистики (`_get_player_rack_letters`) и завершение партии (`finish_game`, `_register_non_word_turn`, `_player_rack_empty`).
 * **`main.py`**: `BotInitWorker(QThread)`, `EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin)` (отложенный запуск воркера из `showEvent`), `show_move_history`, `confirm_surrender`, `start_new_game`, `sort_rack_tiles` и точка входа.
 * **`test_bot.py`**: тесты бота на 16 позициях.
 
@@ -43,7 +43,7 @@
 3. **Мульти-слова и уникальность**: каждое слово засчитывается один раз за партию (`engine.used_words`); бонус `+15` даётся только за 7 новых фишек (`truly_new_placed`, подменённые на поле `*` в это число не входят).
 4. **Редактирование словаря на лету (`inc.txt` / `exc.txt`)**: при попытке игрока сделать ход с отсутствующими в словаре словами (`last_unknown_words`) предлагается добавить их в личный словарь (`inc.txt`, `bot.add_word_live`) и сразу засчитать ход; в окне толкований для любого слова из словаря доступна кнопка «Удалить из словаря» (`exc.txt`, `bot.clear_cache`).
 5. **Подсветка хода бота и отображение звёзд (`highlight_bot_move`, `TileWidget.render_tile`)**: новые буквы — `tile_bot`, задействованные буквы старых слов — `tile_used` (сбрасывается при следующем ходе/пропуске игрока); пустышки (`*`) с назначенной буквой выделяются в левом верхнем углу красным круглым бейджем (`#ff0000`) со светлой обводкой и белой `*`.
-6. **Забор звезды (`*`) с поля**: игрок может подменить заблокированную `*` совпадающей буквой с обязательным использованием `*` в том же ходу (`reset_taken_stars` при отмене/ПКМ); бот (`_find_bot_move_with_stars`) делает это автоматически.
+6. **Забор звезды (`*`) с поля**: игрок может подменить заблокированную `*` совпадающей буквой; если забранная `*` осталась в лотке и не использована в ходу, предпросмотр очков (`update_action_states`) игнорирует подмену, а при нажатии хода (`on_turn_clicked`), отмене или ПКМ звезда автоматически возвращается на поле (`reset_taken_stars`); бот (`_find_bot_move_with_stars`) использует забранные звёзды автоматически.
 7. **Обмен через мешок (`BagBadge` / `toggle_swap_mode`)**: доступен при `bag.remaining >= 7`; передаёт ход боту и увеличивает `consecutive_passes`.
 8. **Завершение партии (`finish_game` / `ask_game_over`)**: оставшиеся фишки из счёта не вычитаются; соблюдается равное число ходов (`final_turn_pending` при пустом лотке игрока или завершение сразу после опустошения лотка бота); партия также завершается при `consecutive_passes >= max_consecutive_passes`. В диалоге окончания партии доступна кнопка «Детали» (`GameStatsDialog`).
 9. **Статистика (`GameStats` / `GameStatsDialog`)**: ведётся за текущую партию и суммарно за все партии в `stats.json` (выпавшие из мешка буквы поштучно, выставленные `*` на поле, руки в начале хода только с гласными или только с согласными без учёта `*`, количество обменов фишек).
@@ -53,6 +53,5 @@
 
 ## 4. Что ещё не реализовано (план)
 * Показ оставшегося в мешке.
-* Доделать логику подсчёта/завершения хода при наличии на руках забранной с поля звезды.
 * Кнопка подсказки хода (`btn_hint` -> `hint_on`).
 * Кнопка проверки слова по словарю (`btn_dict` -> `search_on`).

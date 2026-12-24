@@ -262,27 +262,7 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
             cell.locked = True
             self.place_tile_into_slot(tile, cell, "board", (r, c))
 
-        debug_start = False
-        if debug_start:
-            # Игроку: 1 звезда '*' + 6 обычных фишек
-            player_start = [("*", 0)]
-            for i, (ch, pts) in enumerate(self.engine.bag.tiles):
-                if ch != "*":
-                    player_start.append(self.engine.bag.tiles.pop(i))
-                    if len(player_start) == 7:
-                        break
-
-            # Боту: 1 звезды '*' + 6 обычных фишек, чтобы он сразу выложил '*' на поле
-            bot_start = [("*", 0)]
-            for i, (ch, pts) in enumerate(self.engine.bag.tiles):
-                if ch != "*":
-                    bot_start.append(self.engine.bag.tiles.pop(i))
-                    if len(bot_start) == 7:
-                        break
-        else:
-            # Обычная раздача по 7 случайных фишек из мешка
-            player_start = self.engine.bag.draw(7)
-            bot_start = self.engine.bag.draw(7)
+        player_start = self.engine.bag.draw(7)
 
         self.stats.record_drawn("player", player_start)
         self.spawn_test_tiles(sort_rack_tiles(player_start))
@@ -292,7 +272,7 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         # Проверяем руку игрока перед самым первым ходом
         self.stats.record_turn_start_hand("player", self._get_player_rack_letters())
 
-        self.engine.bot_rack = bot_start
+        self.engine.bot_rack = self.engine.bag.draw(7)
         self.stats.record_drawn("bot", self.engine.bot_rack)
 
     def resizeEvent(self, event):
