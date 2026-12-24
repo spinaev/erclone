@@ -1,6 +1,6 @@
 import re
 from PyQt5.QtCore import QRect, Qt, QEvent, QTimer
-from PyQt5.QtGui import QColor, QFont, QPainter, QPen, QPixmap
+from PyQt5.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QIcon
 from PyQt5.QtWidgets import (
     QDialog, QGridLayout, QPushButton, QMessageBox,
     QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QWidget, QFrame,
@@ -429,36 +429,149 @@ def ask_game_over(parent, title: str, text: str, stats: GameStats) -> bool:
         return clicked == btn_yes
 
 class BlankLetterDialog(QDialog):
-    """Окно выбора буквы для пустышки (*)."""
-    ALPHABET = list("АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")
+    """Окно выбора буквы для пустышки (*) в стиле игровых костяшек."""
+
+    TILE_ROWS = [
+        ["А", "Б", "В", "Г", "Д", "Е", "Ж", "З"],
+        ["И", "Й", "К", "Л", "М", "Н", "О", "П"],
+        ["Р", "С", "Т", "У", "Ф", "Х", "Ц", "Ч"],
+        ["Ш", "Щ", "Ъ", "Ы", "Ь", "Э", "Ю", "Я"],
+    ]
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Выберите букву")
         self.setModal(True)
         self.selected_letter = None
-        self.setStyleSheet("background-color: #143638;")
+        self.setFixedSize(560, 410)
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #0e2a2c;
+                border: 2px solid #d49b3b;
+                border-radius: 12px;
+            }
+            QLabel {
+                background: transparent;
+                color: #e8e0d0;
+                font: 14px Arial;
+            }
+        """)
 
-        grid = QGridLayout(self)
-        grid.setSpacing(4)
-        grid.setContentsMargins(10, 10, 10, 10)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 18, 24, 18)
+        layout.setSpacing(12)
 
-        for idx, ch in enumerate(self.ALPHABET):
-            btn = QPushButton(ch)
-            btn.setFixedSize(38, 38)
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #d49552;
-                    color: #140c05;
-                    font: bold 16px Arial;
-                    border: 1.5px solid #3d220a;
-                    border-radius: 4px;
-                }
-                QPushButton:hover { background-color: #eab06e; }
-            """)
-            btn.clicked.connect(lambda _, c=ch: self._pick(c))
-            grid.addWidget(btn, idx // 8, idx % 8)
+        title = QLabel("ВЫБЕРИТЕ БУКВУ ДЛЯ ЗВЕЗДЫ (*)")
+        title.setAlignment(Qt.AlignCenter)
+        title.setStyleSheet("color: #ffffff; font: bold 18px Arial; letter-spacing: 1px;")
+        layout.addWidget(title)
+
+        layout.addSpacing(4)
+
+        tiles_box = QVBoxLayout()
+        tiles_box.setSpacing(10)
+        for row_chars in self.TILE_ROWS:
+            row_layout = QHBoxLayout()
+            row_layout.setSpacing(10)
+            row_layout.addStretch()
+            for ch in row_chars:
+                row_layout.addWidget(self._make_letter_button(ch))
+            row_layout.addStretch()
+            tiles_box.addLayout(row_layout)
+
+        layout.addLayout(tiles_box)
+        layout.addStretch()
+
+        btn_cancel = QPushButton("ОТМЕНА")
+        btn_cancel.setCursor(Qt.PointingHandCursor)
+        btn_cancel.setFixedSize(150, 42)
+        btn_cancel.setStyleSheet("""
+            QPushButton {
+                background-color: #13383b;
+                color: #ffffff;
+                font: bold 15px Arial;
+                border: 2px solid #d49b3b;
+                border-radius: 8px;
+            }
+            QPushButton:hover {
+                background-color: #1b4d52;
+            }
+            QPushButton:pressed {
+                background-color: #0b2224;
+            }
+        """)
+        btn_cancel.clicked.connect(self.reject)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_row.addWidget(btn_cancel)
+        btn_row.addStretch()
+        layout.addLayout(btn_row)
+
+    def _render_tile_icon(self, letter: str, hover: bool = False) -> QPixmap:
+        size = 50
+        pix = QPixmap(size, size)
+        pix.fill(Qt.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.Antialiasing)
+
+        rect = QRect(0, 0, size, size)
+        sprite = get_sprite("tile_wood")
+        if sprite:
+            p.drawPixmap(rect, sprite)
+        else:
+            p.fillRect(rect, QColor("#d49552"))
+
+        if hover:
+            p.fillRect(rect, QColor(255, 255, 255, 45))
+
+        p.setPen(QPen(QColor("#ffd54f" if hover else "#3d220a"), 2.0 if hover else 1.5))
+        p.drawRoundedRect(0, 0, size - 1, size - 1, 3, 3)
+
+        # Буква по центру
+        font = QFont("Arial", 22, QFont.Bold)
+        txt_rect = QRect(0, 0, size, size - 2)
+        p.setFont(font)
+
+        p.setPen(QColor(255, 245, 225, 190))
+        for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+            p.drawText(txt_rect.adjusted(dx, dy, dx, dy), Qt.AlignCenter, letter)
+
+        p.setPen(QColor("#140c05"))
+        p.drawText(txt_rect, Qt.AlignCenter, letter)
+
+        p.end()
+        return pix
+
+    def _make_letter_button(self, letter: str) -> QPushButton:
+        btn = QPushButton()
+        btn.setFixedSize(50, 50)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setToolTip(f"Выбрать букву «{letter}»")
+        btn.setStyleSheet("QPushButton { border: none; background: transparent; padding: 0px; }")
+
+        normal_pix = self._render_tile_icon(letter, hover=False)
+        hover_pix = self._render_tile_icon(letter, hover=True)
+        btn.setIcon(QIcon(normal_pix))
+        btn.setIconSize(btn.size())
+
+        def on_enter(e, b=btn, px=hover_pix):
+            b.setIcon(QIcon(px))
+
+        def on_leave(e, b=btn, px=normal_pix):
+            b.setIcon(QIcon(px))
+
+        btn.enterEvent = on_enter
+        btn.leaveEvent = on_leave
+        btn.clicked.connect(lambda _, c=letter: self._pick(c))
+        return btn
+
+    def keyPressEvent(self, event):
+        ch = event.text().upper().replace("Ё", "Е")
+        if len(ch) == 1 and "А" <= ch <= "Я":
+            self._pick(ch)
+            return
+        super().keyPressEvent(event)
 
     def _pick(self, ch: str):
         self.selected_letter = ch
