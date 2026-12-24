@@ -16,7 +16,7 @@ from widgets import (
 )
 from board_logic import BoardLogicMixin
 from bot import EruditBot
-from dialogs import show_message, ask_confirm, MoveHistoryDialog, GameStatsDialog, BagContentsDialog
+from dialogs import show_message, ask_confirm, MoveHistoryDialog, GameStatsDialog, BagContentsDialog, DictSearchDialog
 from engine import GameEngine, RUSSIAN_BAG
 from stats import GameStats
 from turn_logic import TurnLogicMixin
@@ -127,9 +127,9 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.btn_hint.move(37, 170)
         #self.btn_hint.clicked.connect(lambda: GameStatsDialog(self.stats, self).exec_())
 
-        self.btn_dict = SpriteActionButton("search_on", "🔍", "Проверить слово", offset=(1, 1), parent=sidebar)
+        self.btn_dict = SpriteActionButton("search_on", "🔍", "Поиск по словарю", offset=(1, 1), parent=sidebar)
         self.btn_dict.move(37, 238)
-
+        self.btn_dict.clicked.connect(self.show_dict_search)
         #self.btn_recall = SpriteActionButton("check_green", "↩", "Вернуть фишки на плашку", offset=(0, 6), parent=sidebar)
         #self.btn_recall.move(37, 306)
         #self.btn_recall.clicked.connect(self.recall_tiles)
@@ -168,6 +168,15 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.stats = GameStats()
         self._bot_init_scheduled = False
         self.start_new_game()
+
+    def show_dict_search(self):
+        dlg = DictSearchDialog(
+            words_provider=lambda: self.engine.words,
+            desc_loader=self._get_word_description_cached,
+            rack_letters_fn=self._get_player_rack_letters,
+            parent=self,
+        )
+        dlg.exec_()
 
     def show_bag_contents(self):
         unseen_tiles = list(self.engine.bag.tiles) + list(self.engine.bot_rack)
