@@ -23,6 +23,7 @@ from PyQt5.QtWidgets import (
     QButtonGroup,
 )
 
+import config
 from engine import RUSSIAN_BAG
 from stats import ALPHABET_ORDER, GameStats
 from widgets import get_sprite
@@ -1318,3 +1319,216 @@ class DictSearchDialog(StyledDialog):
     def done(self, result: int):
         self._save_state()
         super().done(result)
+
+class _MiniBoardPreview(QWidget):
+    """Уменьшенная копия игрового поля 15x15 с существующими и предложенными фишками."""
+
+    BOARD_PX = 450  # 15 * 30 px
+
+    def __init__(
+        self,
+        existing_tiles: dict[tuple[int, int], tuple[str, int, bool]],
+        hint_placed: list[tuple[int, int, str, int]],
+        star_coords: list[tuple[int, int]],
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.setFixedSize(self.BOARD_PX, self.BOARD_PX)
+        self.existing_tiles = existing_tiles
+        self.hint_map = {(r, c): (ltr, pts) for r, c, ltr, pts in hint_placed}
+        self.star_coords = set(star_coords)
+        self.used_coords = self._compute_used_coords()
+
+    def _compute_used_coords(self) -> set[tuple[int, int]]:
+        occupied = set(self.existing_tiles.keys()) | set(self.hint_map.keys())
+        used = set()
+        for r, c in self.hint_map:
+            if (c > 0 and (r, c - 1) in occupied) or (c < 14 and (r, c + 1) in occupied):
+                for step in (-1, 1):
+                    cc = c + step
+                    while 0 <= cc < 15 and (r, cc) in occupied:
+                        if (r, cc) not in self.hint_map:
+                            used.add((r, cc))
+                        cc += step
+            if (r > 0 and (r - 1, c) in occupied) or (r < 14 and (r + 1, c) in occupied):
+                for step in (-1, 1):
+                    rr = r + step
+                    while 0 <= rr < 15 and (rr, c) in occupied:
+                        if (rr, c) not in self.hint_map:
+                            used.add((rr, c))
+                        rr += step
+        return used
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+
+        if config.ATLAS and config.ATLAS.board_full and not config.ATLAS.board_full.isNull():
+            p.drawPixmap(self.rect(), config.ATLAS.board_full)
+        else:
+            p.fillRect(self.rect(), QColor("#2c2c2c"))
+
+        cell_sz = self.BOARD_PX // 15
+
+        # 1. Уже стоящие на поле фишки
+        for (r, c), (letter, pts, is_blank) in self.existing_tiles.items():
+            if (r, c) in self.hint_map:
+                continue
+            style = "used" if (r, c) in self.used_coords else "locked"
+            self._draw_mini_tile(p, r, c, cell_sz, letter, pts, is_blank, style)
+
+        # 2. Предложенные подсказкой фишки (подсвечены стилем bot)
+        for (r, c), (letter, pts) in self.hint_map.items():
+            is_blank = (pts == 0) and (r, c) not in self.star_coords
+            self._draw_mini_tile(p, r, c, cell_sz, letter, pts, is_blank, "bot")
+
+        p.end()
+
+    @staticmethod
+    def _draw_mini_tile(
+        p: QPainter,
+        row: int,
+        col: int,
+        size: int,
+        letter: str,
+        points: int,
+        is_blank: bool,
+        style: str,
+    ):
+        rect = QRect(col * size, row * size, size, size)
+        sprite_name = {
+            "bot": "tile_bot",
+            "used": "tile_used",
+            "locked": "tile_locked",
+        }.get(style, "tile_locked")
+
+        sprite = get_sprite(sprite_name)
+        if sprite:
+            p.drawPixmap(rect, sprite)
+        else:
+            p.fillRect(rect, QColor("#d49552"))
+
+        p.setPen(QPen(QColor("#3d220a"), 1.0))
+        p.drawRect(rect.adjusted(0, 0, -1, -1))
+
+        txt_rect = rect.adjusted(2, 0, -3, -5)
+        p.setFont(QFont("Arial", int(size * 0.42), QFont.Bold))
+        p.setPen(QColor(255, 245, 225, 190))
+        for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+            p.drawText(txt_rect.adjusted(dx, dy, dx, dy), Qt.AlignCenter, letter)
+        p.setPen(QColor(INK_DARK))
+        p.drawText(txt_rect, Qt.AlignCenter, letter)
+
+        if is_blank and letter != "*":
+            badge_sz = 10
+            badge_rect = QRect(rect.x() + 1, rect.y() + 1, badge_sz, badge_sz)
+            p.setBrush(QColor("#ff0000"))
+            p.setPen(QPen(QColor("#fff6d6"), 1.0))
+            p.drawEllipse(badge_rect)
+            p.setFont(QFont("Arial", 8, QFont.Bold))
+            p.setPen(QColor(TEXT_PRIMARY))
+            p.drawText(badge_rect.adjusted(0, 1, 0, 1), Qt.AlignCenter, "*")
+
+        if points > 0:
+            p.setFont(QFont("Arial", 6, QFont.Bold))
+            p.setPen(QColor(INK_DARK))
+            p.drawText(
+                rect.adjusted(0, 0, -3, -1),
+                Qt.AlignRight | Qt.AlignBottom,
+                str(points),
+            )
+
+class HintDialog(StyledDialog):
+    """Модальное окно подсказки лучшего хода на уменьшенной копии доски."""
+
+    def __init__(
+        self,
+        existing_tiles: dict[tuple[int, int], tuple[str, int, bool]],
+        hint_placed: list[tuple[int, int, str, int]],
+        score: int,
+        words: list[str],
+        star_coords: list[tuple[int, int]] | None = None,
+        desc_loader=None,
+        parent=None,
+    ):
+        super().__init__(
+            window_title="Подсказка хода",
+            header_title="ПОДСКАЗКА ЛУЧШЕГО ХОДА",
+            fixed_size=(510, 625),
+            margins=(20, 16, 20, 16),
+            spacing=10,
+            parent=parent,
+        )
+        self.desc_loader = desc_loader
+        star_coords = star_coords or []
+
+        words_upper = [w.upper() for w in words]
+        if desc_loader and words_upper:
+            words_html = ", ".join(
+                f'<a href="{w}" style="color: {GOLD_BORDER}; text-decoration: underline;">{w}</a>'
+                for w in words_upper
+            )
+        else:
+            words_html = f'<span style="color: {GOLD_BORDER};">{", ".join(words_upper)}</span>'
+
+        info_lbl = QLabel(f"Слова: {words_html} &nbsp;|&nbsp; Очки: <b>+{score}</b>")
+        info_lbl.setTextFormat(Qt.RichText)
+        info_lbl.setAlignment(Qt.AlignCenter)
+        info_lbl.setWordWrap(True)
+        info_lbl.setStyleSheet(f"""
+            background-color: {PANEL_BG};
+            color: {TEXT_PRIMARY};
+            font: 15px Arial;
+            border: 1.5px solid #2a5c5f;
+            border-radius: 8px;
+            padding: 8px 10px;
+        """)
+        if desc_loader and words_upper:
+            info_lbl.setCursor(Qt.PointingHandCursor)
+            info_lbl.setToolTip("Нажмите на слово, чтобы открыть толкование")
+            info_lbl.linkActivated.connect(self._show_word_desc)
+        self.main_layout.addWidget(info_lbl)
+
+        board_wrap = QHBoxLayout()
+        board_wrap.addStretch()
+        board_frame = QFrame()
+        board_frame.setStyleSheet(f"QFrame {{ border: 2px solid {GOLD_BORDER}; border-radius: 4px; }}")
+        bf_layout = QVBoxLayout(board_frame)
+        bf_layout.setContentsMargins(0, 0, 0, 0)
+        bf_layout.addWidget(
+            _MiniBoardPreview(existing_tiles, hint_placed, star_coords, parent=board_frame)
+        )
+        board_wrap.addWidget(board_frame)
+        board_wrap.addStretch()
+        self.main_layout.addLayout(board_wrap)
+
+        if star_coords:
+            note_lbl = QLabel("Примечание: в ходе используется забор звезды (*) с поля.")
+            note_lbl.setAlignment(Qt.AlignCenter)
+            note_lbl.setStyleSheet("color: #9ec0c2; font: 12px Arial;")
+            self.main_layout.addWidget(note_lbl)
+
+        self.add_close_footer("ЗАКРЫТЬ")
+
+    def _show_word_desc(self, word: str):
+        if not self.desc_loader:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            desc, is_error = self.desc_loader(word)
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        main_win = self.parent()
+        is_in_dict_fn = (
+            getattr(main_win.engine, "is_valid_word", None) if hasattr(main_win, "engine") else None
+        )
+        rm_user_fn = getattr(main_win, "_remove_word_from_user_dict", None)
+
+        WordDescriptionsDialog(
+            [(word, desc, is_error)],
+            is_user_word_fn=is_in_dict_fn,
+            on_remove_word_fn=rm_user_fn,
+            parent=self,
+        ).exec_()

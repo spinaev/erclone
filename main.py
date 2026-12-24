@@ -16,7 +16,10 @@ from widgets import (
 )
 from board_logic import BoardLogicMixin
 from bot import EruditBot
-from dialogs import show_message, ask_confirm, MoveHistoryDialog, GameStatsDialog, BagContentsDialog, DictSearchDialog
+from dialogs import (
+    show_message, ask_confirm, MoveHistoryDialog, GameStatsDialog,
+    BagContentsDialog, DictSearchDialog, HintDialog
+)
 from engine import GameEngine, RUSSIAN_BAG
 from stats import GameStats
 from turn_logic import TurnLogicMixin
@@ -125,7 +128,7 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
 
         self.btn_hint = SpriteActionButton("hint_on", "💡", "Подсказка хода", offset=(1, 1), parent=sidebar)
         self.btn_hint.move(37, 170)
-        #self.btn_hint.clicked.connect(lambda: GameStatsDialog(self.stats, self).exec_())
+        self.btn_hint.clicked.connect(self.show_move_hint)
 
         self.btn_dict = SpriteActionButton("search_on", "🔍", "Поиск по словарю", offset=(1, 1), parent=sidebar)
         self.btn_dict.move(37, 238)
@@ -168,6 +171,78 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.stats = GameStats()
         self._bot_init_scheduled = False
         self.start_new_game()
+
+    def show_move_hint(self):
+        if self.game_over:
+            return
+        if self.swap_mode:
+            show_message(self, "Подсказка", "Сначала завершите или отмените обмен фишек.", QMessageBox.Information)
+            return
+        if self.bot is None:
+            show_message(self, "Подсказка", "Бот ещё загружается, подождите пару секунд.", QMessageBox.Information)
+            return
+
+        player_rack = []
+        restored_stars = {}
+
+        # 1. Фишки из слотов лотка (кроме временно забранных с поля звёзд)
+        for slot in self.rack_slots:
+            t = slot.tile
+            if t is None:
+                continue
+            if getattr(t, "star_board_pos", None) is not None:
+                restored_stars[t.star_board_pos] = (t.letter, 0)
+                continue
+            ltr = "*" if t.is_blank else t.letter
+            pts = 0 if t.is_blank else t.points
+            player_rack.append((ltr, pts))
+
+        # 2. Незафиксированные фишки на доске + фишки игрока, временно подменившие * на доске
+        for (r, c), cell in self.cells.items():
+            t = cell.tile
+            if t is None:
+                continue
+            if not cell.locked:
+                if getattr(t, "star_board_pos", None) is not None:
+                    restored_stars[t.star_board_pos] = (t.letter, 0)
+                else:
+                    ltr = "*" if t.is_blank else t.letter
+                    pts = 0 if t.is_blank else t.points
+                    player_rack.append((ltr, pts))
+            elif getattr(cell, "was_star_cell", False):
+                player_rack.append((t.letter, t.points))
+
+        if not player_rack:
+            return
+
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            res = self._find_move_with_stars(player_rack, restored_stars=restored_stars)
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        if res is None:
+            show_message(self, "Подсказка", "Из ваших текущих фишек не удалось составить ни одного хода.", QMessageBox.Information)
+            return
+
+        placed, score, words, _, star_coords = res
+        existing_tiles = {}
+        for (r, c), cell in self.cells.items():
+            if cell.tile is not None and cell.locked:
+                if (r, c) in restored_stars:
+                    existing_tiles[(r, c)] = (restored_stars[(r, c)][0], 0, True)
+                else:
+                    existing_tiles[(r, c)] = (cell.tile.letter, cell.tile.points, cell.tile.is_blank)
+
+        HintDialog(
+            existing_tiles=existing_tiles,
+            hint_placed=placed,
+            score=score,
+            words=words,
+            star_coords=star_coords,
+            desc_loader=self._get_word_description_cached,
+            parent=self,
+        ).exec_()
 
     def show_dict_search(self):
         dlg = DictSearchDialog(

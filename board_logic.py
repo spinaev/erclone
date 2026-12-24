@@ -373,54 +373,74 @@ class BoardLogicMixin:
             if tile:
                 tile.set_tile_style("used")
 
+    def _find_move_with_stars(
+        self,
+        rack: list[tuple[str, int]],
+        restored_stars: dict[tuple[int, int], tuple[str, int]] | None = None,
+    ):
+        """Проверяет, можно ли забрать звёзды (*) с поля для заданного лотка, и ищет лучший ход."""
+        restored_stars = restored_stars or {}
+        orig_restored = {}
+        for pos, star_val in restored_stars.items():
+            if pos in self.engine.board:
+                orig_restored[pos] = self.engine.board[pos]
+                self.engine.board[pos] = star_val
+
+        try:
+            board_stars = []
+            for (r, c), cell in self.cells.items():
+                if (r, c) in restored_stars:
+                    board_stars.append((r, c, restored_stars[(r, c)][0]))
+                elif cell.tile is not None and cell.locked and cell.tile.is_blank:
+                    board_stars.append((r, c, cell.tile.letter))
+
+            available_rack = list(enumerate(rack))
+            taken_stars = []
+
+            for r, c, star_ltr in board_stars:
+                for i, (orig_idx, (ch, pts)) in enumerate(available_rack):
+                    if ch == star_ltr:
+                        taken_stars.append((r, c, ch, pts, orig_idx))
+                        available_rack.pop(i)
+                        break
+
+            if taken_stars:
+                virtual_rack = [tile for _, tile in available_rack] + [("*", 0)] * len(taken_stars)
+                orig_board_entries = {(r, c): self.engine.board[(r, c)] for r, c, _, _, _ in taken_stars}
+                for r, c, ch, pts, _ in taken_stars:
+                    self.engine.board[(r, c)] = (ch, pts)
+
+                try:
+                    res = self.bot.find_best_move(virtual_rack)
+                finally:
+                    for pos, old_val in orig_board_entries.items():
+                        self.engine.board[pos] = old_val
+
+                if res is not None:
+                    placed, score, words, virt_used = res
+                    rem_len = len(available_rack)
+                    used_star_indices = [idx for idx in virt_used if idx >= rem_len]
+                    if len(used_star_indices) == len(taken_stars):
+                        real_used_indices = [available_rack[idx][0] for idx in virt_used if idx < rem_len]
+                        real_used_indices.extend(orig_idx for _, _, _, _, orig_idx in taken_stars)
+
+                        star_replacements = [(r, c, ch, pts) for r, c, ch, pts, _ in taken_stars]
+                        full_placed = star_replacements + placed
+                        star_coords = [(r, c) for r, c, _, _, _ in taken_stars]
+                        return full_placed, score, words, real_used_indices, star_coords
+
+            res = self.bot.find_best_move(rack)
+            if res is None:
+                return None
+            placed, score, words, used_indices = res
+            return placed, score, words, used_indices, []
+        finally:
+            for pos, old_val in orig_restored.items():
+                self.engine.board[pos] = old_val
+
     def _find_bot_move_with_stars(self):
-        """Проверяет, можно ли забрать звёзды (*) с поля, и ищет ход с их обязательным использованием."""
-        board_stars = [
-            (r, c, cell.tile.letter)
-            for (r, c), cell in self.cells.items()
-            if cell.tile is not None and cell.locked and cell.tile.is_blank
-        ]
-
-        available_rack = list(enumerate(self.engine.bot_rack))
-        taken_stars = []
-
-        for r, c, star_ltr in board_stars:
-            for i, (orig_idx, (ch, pts)) in enumerate(available_rack):
-                if ch == star_ltr:
-                    taken_stars.append((r, c, ch, pts, orig_idx))
-                    available_rack.pop(i)
-                    break
-
-        if taken_stars:
-            virtual_rack = [tile for _, tile in available_rack] + [("*", 0)] * len(taken_stars)
-            orig_board_entries = {(r, c): self.engine.board[(r, c)] for r, c, _, _, _ in taken_stars}
-            for r, c, ch, pts, _ in taken_stars:
-                self.engine.board[(r, c)] = (ch, pts)
-
-            try:
-                res = self.bot.find_best_move(virtual_rack)
-            finally:
-                for pos, old_val in orig_board_entries.items():
-                    self.engine.board[pos] = old_val
-
-            if res is not None:
-                placed, score, words, virt_used = res
-                rem_len = len(available_rack)
-                used_star_indices = [idx for idx in virt_used if idx >= rem_len]
-                if len(used_star_indices) == len(taken_stars):
-                    real_used_indices = [available_rack[idx][0] for idx in virt_used if idx < rem_len]
-                    real_used_indices.extend(orig_idx for _, _, _, _, orig_idx in taken_stars)
-
-                    star_replacements = [(r, c, ch, pts) for r, c, ch, pts, _ in taken_stars]
-                    full_placed = star_replacements + placed
-                    star_coords = [(r, c) for r, c, _, _, _ in taken_stars]
-                    return full_placed, score, words, real_used_indices, star_coords
-
-        res = self.bot.find_best_move(self.engine.bot_rack)
-        if res is None:
-            return None
-        placed, score, words, used_indices = res
-        return placed, score, words, used_indices, []
+        """Проверяет, можно ли забрать звёзды (*) с поля, и ищет ход бота с их использованием."""
+        return self._find_move_with_stars(self.engine.bot_rack)
 
     def _remove_word_from_user_dict(self, word: str):
         self.engine.remove_user_word(word)

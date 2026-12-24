@@ -12,11 +12,11 @@
 * **`bot.py`**: `EruditBot(TrieSearchMixin, MultiWordMixin)` — сборка `gaddag_root` (с `time.sleep(0.001)` каждые 2500 слов), `add_word_live`, `clear_cache`, `find_best_move(rack)`.
 * **`widgets.py`**: `TileWidget` (красный угловой бейдж для `*`), `BoardCell`, `BoardWidget`, `RackFrame`, `RackSlot`, `SpriteActionButton`, кликабельный `ScoreBoard`, `BagBadge` (ЛКМ — обмен, ПКМ — остаток), `CenterAreaWidget`, `SidebarFrame`.
 * **`dialogs.py`**:
-  * База и хелперы: `StyledDialog` (палитра `#0e2a2c` + рамка `#d49b3b`), `make_action_button`, `make_styled_scroll_area`, `render_wood_tile_pixmap`, `_build_styled_msgbox`.
-  * Окна и сообщения: `BlankLetterDialog`, `MoveHistoryDialog`, `WordDescriptionsDialog` (кнопка «Удалить из словаря»), `DictSearchDialog` (3 режима поиска по словарю), `GameStatsDialog`, `BagContentsDialog`, `show_message`, `ask_confirm`, `ask_game_over` (кнопка «Детали»).
-* **`board_logic.py`**: `BoardLogicMixin` — drag-and-drop, возврат фишек, забор `*` с поля (`reset_taken_stars`, `_find_bot_move_with_stars`), `highlight_bot_move`, клик по фишке на поле (`on_board_tile_clicked`, `_get_word_description_cached`, `_remove_word_from_user_dict`).
+  * База и хелперы: `StyledDialog` (палитра `#0e2a2c` + рамка `#d49b3b`), `make_action_button`, `make_styled_scroll_area`, `render_wood_tile_pixmap`, `_MiniBoardPreview`, `_build_styled_msgbox`.
+  * Окна и сообщения: `BlankLetterDialog`, `MoveHistoryDialog`, `WordDescriptionsDialog` (кнопка «Удалить из словаря»), `DictSearchDialog` (3 режима поиска по словарю), `HintDialog` (подсказка хода на уменьшенной копии доски), `GameStatsDialog`, `BagContentsDialog`, `show_message`, `ask_confirm`, `ask_game_over` (кнопка «Детали»).
+* **`board_logic.py`**: `BoardLogicMixin` — drag-and-drop, возврат фишек (`recall_tiles`), забор `*` с поля (`reset_taken_stars`, `_find_move_with_stars`, `_find_bot_move_with_stars`), `highlight_bot_move`, клик по фишке на поле (`on_board_tile_clicked`, `_get_word_description_cached`, `_remove_word_from_user_dict`).
 * **`turn_logic.py`**: `TurnLogicMixin` — ходы (`on_turn_clicked`, `make_bot_turn`), `bot_overlay`, `refill_rack`, `toggle_swap_mode`, `record_history`, `update_action_states`, `finish_game`.
-* **`main.py`**: `BotInitWorker(QThread)`, `EruditMainWindow`, `show_move_history`, `show_bag_contents`, `show_dict_search`, `confirm_surrender`, `start_new_game`, `sort_rack_tiles`.
+* **`main.py`**: `BotInitWorker(QThread)`, `EruditMainWindow`, `show_move_history`, `show_bag_contents`, `show_dict_search`, `show_move_hint`, `confirm_surrender`, `start_new_game`, `sort_rack_tiles`.
 * **`test_bot.py`**: тесты бота на 16 позициях.
 
 ## 2. Контракты и данные
@@ -30,9 +30,6 @@
 ## 3. Ключевые механики
 1. **Фоновая сборка бота**: `BotInitWorker` стартует из `showEvent` с отдачей GIL; `make_bot_turn()` ждёт готовности через `QTimer`.
 2. **Старт и правила**: в ряд `7` (`4..10`) ставится случайное слово из 7 букв; слова уникальны за партию (`used_words`); при неизвестных словах игрока предлагается добавить их в `inc.txt`.
-3. **Звёзды (`*`) и подсветка**: на поле `*` с буквой имеет красный бейдж; заблокированную `*` можно подменить совпадающей буквой (при неиспользовании `*` возвращается на поле; бот использует забранные `*` автоматически). Ход бота подсвечивается `tile_bot` и `tile_used`.
+3. **Звёзды (`*`) и подсветка**: на поле `*` с буквой имеет красный бейдж; заблокированную `*` можно подменить совпадающей буквой (при неиспользовании `*` возвращается на поле; бот и подсказка учитывают забранные `*` через `_find_move_with_stars`). Ход бота подсвечивается `tile_bot` и `tile_used`.
 4. **Мешок и финал**: ЛКМ по мешку — обмен (при `remaining >= 7`, засчитывается как пас), ПКМ — `BagContentsDialog`. Конец партии при пустом мешке и опустошении лотка (с соблюдением равенства ходов) или при 4 пасах подряд; остаток фишек не вычитается.
-5. **Словарь, история и толкования**: клик по фишке на поле или слову/счёту в `MoveHistoryDialog` открывает `WordDescriptionsDialog`. `DictSearchDialog` (`btn_dict`) ищет по маске (`*`/`?`), `re` и анаграммам из букв (включая кнопку «Из лотка»), фильтрует ввод в верхний регистр, сортирует по убыванию длины и запоминает запрос/режим.
-
-## 4. План (не реализовано)
-* Кнопка подсказки хода (`btn_hint` -> `hint_on`).
+5. **Словарь, история, толкования и подсказка**: клик по фишке на поле или слову/счёту в `MoveHistoryDialog` открывает `WordDescriptionsDialog`. `DictSearchDialog` (`btn_dict`) ищет по маске (`*`/`?`), `re` и анаграммам из букв (включая кнопку «Из лотка») и запоминает запрос/режим. `HintDialog` (`btn_hint` -> `show_move_hint`) рассчитывает лучший ход для полных 7 фишек руки без изменения текущей раскладки на поле и отображает его на уменьшенной копии доски `450x450` с кликабельными словами.
