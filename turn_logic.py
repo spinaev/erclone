@@ -18,6 +18,7 @@ class TurnLogicMixin:
         player_rack = []
         restored_stars = {}
 
+        # 1. Фишки из слотов лотка (кроме временно забранных с поля звёзд)
         for slot in self.rack_slots:
             t = slot.tile
             if t is None:
@@ -29,11 +30,12 @@ class TurnLogicMixin:
             pts = 0 if t.is_blank else t.points
             player_rack.append((ltr, pts))
 
+        # 2. Незафиксированные фишки на доске (отсутствующие в self.engine.board) + подмены *
         for (r, c), cell in self.cells.items():
             t = cell.tile
             if t is None:
                 continue
-            if not cell.locked:
+            if (r, c) not in self.engine.board:
                 if getattr(t, "star_board_pos", None) is not None:
                     restored_stars[t.star_board_pos] = (t.letter, 0)
                 else:
@@ -60,12 +62,13 @@ class TurnLogicMixin:
             return
 
         existing_tiles = {}
-        for (r, c), cell in self.cells.items():
-            if cell.tile is not None and cell.locked:
-                if (r, c) in restored_stars:
-                    existing_tiles[(r, c)] = (restored_stars[(r, c)][0], 0, True)
-                else:
-                    existing_tiles[(r, c)] = (cell.tile.letter, cell.tile.points, cell.tile.is_blank)
+        for (r, c), (ltr, pts) in self.engine.board.items():
+            if (r, c) in restored_stars:
+                existing_tiles[(r, c)] = (restored_stars[(r, c)][0], 0, True)
+            else:
+                cell_tile = self.cells[(r, c)].tile
+                is_blank = cell_tile.is_blank if cell_tile is not None else (pts == 0)
+                existing_tiles[(r, c)] = (ltr, pts, is_blank)
 
         def _open_hint():
             HintDialog(

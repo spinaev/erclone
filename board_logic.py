@@ -227,7 +227,7 @@ class BoardLogicMixin:
                 existing_tile.points = 0
                 existing_tile.render_tile()
 
-                dst_widget.locked = False
+                dst_widget.locked = True
                 dst_widget.was_star_cell = True
                 dst_widget.tile = None
                 src_widget.tile = None

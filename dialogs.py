@@ -1338,27 +1338,6 @@ class _MiniBoardPreview(QWidget):
         self.existing_tiles = existing_tiles
         self.hint_map = {(r, c): (ltr, pts) for r, c, ltr, pts in hint_placed}
         self.star_coords = set(star_coords)
-        self.used_coords = self._compute_used_coords()
-
-    def _compute_used_coords(self) -> set[tuple[int, int]]:
-        occupied = set(self.existing_tiles.keys()) | set(self.hint_map.keys())
-        used = set()
-        for r, c in self.hint_map:
-            if (c > 0 and (r, c - 1) in occupied) or (c < 14 and (r, c + 1) in occupied):
-                for step in (-1, 1):
-                    cc = c + step
-                    while 0 <= cc < 15 and (r, cc) in occupied:
-                        if (r, cc) not in self.hint_map:
-                            used.add((r, cc))
-                        cc += step
-            if (r > 0 and (r - 1, c) in occupied) or (r < 14 and (r + 1, c) in occupied):
-                for step in (-1, 1):
-                    rr = r + step
-                    while 0 <= rr < 15 and (rr, c) in occupied:
-                        if (rr, c) not in self.hint_map:
-                            used.add((rr, c))
-                        rr += step
-        return used
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -1372,16 +1351,23 @@ class _MiniBoardPreview(QWidget):
 
         cell_sz = self.BOARD_PX // 15
 
-        # 1. Уже стоящие на поле фишки
+        # 1. Уже стоящие на поле фишки (кроме подменённых звёзд)
         for (r, c), (letter, pts, is_blank) in self.existing_tiles.items():
-            if (r, c) in self.hint_map:
+            if (r, c) in self.star_coords:
                 continue
-            style = "used" if (r, c) in self.used_coords else "locked"
-            self._draw_mini_tile(p, r, c, cell_sz, letter, pts, is_blank, style)
+            self._draw_mini_tile(p, r, c, cell_sz, letter, pts, is_blank, "locked")
 
-        # 2. Предложенные подсказкой фишки (подсвечены стилем bot)
+        # 2. Подменённые на поле звёзды (*) — рисуем как обычную фишку с золотой рамкой
         for (r, c), (letter, pts) in self.hint_map.items():
-            is_blank = (pts == 0) and (r, c) not in self.star_coords
+            if (r, c) not in self.star_coords:
+                continue
+            self._draw_mini_tile(p, r, c, cell_sz, letter, pts, False, "locked", gold_outline=True)
+
+        # 3. Действительно новые фишки хода (которых ещё не было на поле)
+        for (r, c), (letter, pts) in self.hint_map.items():
+            if (r, c) in self.existing_tiles or (r, c) in self.star_coords:
+                continue
+            is_blank = pts == 0
             self._draw_mini_tile(p, r, c, cell_sz, letter, pts, is_blank, "bot")
 
         p.end()
@@ -1396,13 +1382,10 @@ class _MiniBoardPreview(QWidget):
         points: int,
         is_blank: bool,
         style: str,
+        gold_outline: bool = False,
     ):
         rect = QRect(col * size, row * size, size, size)
-        sprite_name = {
-            "bot": "tile_bot",
-            "used": "tile_used",
-            "locked": "tile_locked",
-        }.get(style, "tile_locked")
+        sprite_name = "tile_bot" if style == "bot" else "tile_locked"
 
         sprite = get_sprite(sprite_name)
         if sprite:
@@ -1410,7 +1393,11 @@ class _MiniBoardPreview(QWidget):
         else:
             p.fillRect(rect, QColor("#d49552"))
 
-        p.setPen(QPen(QColor("#3d220a"), 1.0))
+        p.setBrush(Qt.NoBrush)
+        if gold_outline:
+            p.setPen(QPen(QColor(GOLD_BORDER), 2.0))
+        else:
+            p.setPen(QPen(QColor("#3d220a"), 1.0))
         p.drawRect(rect.adjusted(0, 0, -1, -1))
 
         txt_rect = rect.adjusted(2, 0, -3, -5)
@@ -1427,6 +1414,8 @@ class _MiniBoardPreview(QWidget):
             p.setBrush(QColor("#ff0000"))
             p.setPen(QPen(QColor("#fff6d6"), 1.0))
             p.drawEllipse(badge_rect)
+            p.setBrush(Qt.NoBrush)
+
             p.setFont(QFont("Arial", 8, QFont.Bold))
             p.setPen(QColor(TEXT_PRIMARY))
             p.drawText(badge_rect.adjusted(0, 1, 0, 1), Qt.AlignCenter, "*")
