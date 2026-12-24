@@ -1,11 +1,182 @@
 import re
-from PyQt5.QtCore import Qt, QEvent, QTimer
+from PyQt5.QtCore import QRect, Qt, QEvent, QTimer
+from PyQt5.QtGui import QColor, QFont, QPainter, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QDialog, QGridLayout, QPushButton, QMessageBox,
     QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QWidget, QFrame,
     QApplication, QToolTip, QTabWidget
 )
-from stats import ALPHABET_ORDER, GameStats
+from collections import Counter
+from engine import RUSSIAN_BAG
+from stats import ALPHABET_ORDER, GameStats, VOWELS
+from widgets import get_sprite
+
+class BagContentsDialog(QDialog):
+    """Окно просмотра оставшихся (невышедших) фишек в стиле игровых костяшек."""
+
+    TILE_ROWS = [
+        ["*", "А", "Б", "В", "Г", "Д", "Е", "Ж", "З"],
+        ["И", "Й", "К", "Л", "М", "Н", "О", "П", "Р"],
+        ["С", "Т", "У", "Ф", "Х", "Ц", "Ч", "Ш", "Щ"],
+        ["Ъ", "Ы", "Ь", "Э", "Ю", "Я"],
+    ]
+
+    def __init__(self, unseen_tiles: list[tuple[str, int]], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Осталось в мешке")
+        self.setModal(True)
+        self.setFixedSize(620, 440)
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #0e2a2c;
+                border: 2px solid #d49b3b;
+                border-radius: 12px;
+            }
+            QLabel {
+                background: transparent;
+                color: #e8e0d0;
+                font: 14px Arial;
+            }
+        """)
+
+        counts = Counter(ch for ch, _ in unseen_tiles)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 18, 24, 18)
+        layout.setSpacing(12)
+
+        title = QLabel("ОСТАЛОСЬ В МЕШКЕ")
+        title.setAlignment(Qt.AlignCenter)
+        title.setStyleSheet("color: #ffffff; font: bold 18px Arial; letter-spacing: 1px;")
+        layout.addWidget(title)
+
+        layout.addSpacing(4)
+
+        # 4 ряда деревянных фишек
+        tiles_box = QVBoxLayout()
+        tiles_box.setSpacing(10)
+        for row_chars in self.TILE_ROWS:
+            row_layout = QHBoxLayout()
+            row_layout.setSpacing(10)
+            row_layout.addStretch()
+            for ch in row_chars:
+                rem_cnt = counts.get(ch, 0)
+                _, pts = RUSSIAN_BAG.get(ch, (0, 0))
+                row_layout.addWidget(self._make_tile_widget(ch, pts, rem_cnt))
+            row_layout.addStretch()
+            tiles_box.addLayout(row_layout)
+
+        layout.addLayout(tiles_box)
+        layout.addSpacing(6)
+
+        note = QLabel(
+            "Остаток считается как начальный мешок минус фишки на "
+            "поле минус фишки у вас на руках."
+        )
+        note.setWordWrap(True)
+        note.setAlignment(Qt.AlignHCenter | Qt.AlignVCenter)
+        note.setStyleSheet("color: #d7e0df; font: 14px Arial;")
+        layout.addWidget(note)
+
+        layout.addStretch()
+
+        btn_close = QPushButton("ЗАКРЫТЬ")
+        btn_close.setCursor(Qt.PointingHandCursor)
+        btn_close.setFixedSize(150, 42)
+        btn_close.setStyleSheet("""
+            QPushButton {
+                background-color: #13383b;
+                color: #ffffff;
+                font: bold 15px Arial;
+                border: 2px solid #d49b3b;
+                border-radius: 8px;
+            }
+            QPushButton:hover {
+                background-color: #1b4d52;
+            }
+            QPushButton:pressed {
+                background-color: #0b2224;
+            }
+        """)
+        btn_close.clicked.connect(self.accept)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_row.addWidget(btn_close)
+        btn_row.addStretch()
+        layout.addLayout(btn_row)
+
+    def _make_tile_widget(self, letter: str, points: int, remaining: int) -> QLabel:
+        size = 50
+        lbl = QLabel()
+        lbl.setFixedSize(size, size)
+        lbl.setToolTip(
+            f"«{letter}» — осталось: {remaining} шт."
+            + (f" ({points} очк.)" if points > 0 else " (джокер, 0 очк.)")
+        )
+
+        pix = QPixmap(size, size)
+        pix.fill(Qt.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.Antialiasing)
+
+        rect = QRect(0, 0, size, size)
+        sprite = get_sprite("tile_wood" if remaining > 0 else "tile_locked")
+        if sprite:
+            p.drawPixmap(rect, sprite)
+        else:
+            p.fillRect(rect, QColor("#d49552" if remaining > 0 else "#6e5a44"))
+
+        # Тёмная рамка фишки
+        p.setPen(QPen(QColor("#3d220a"), 1.5))
+        p.drawRoundedRect(0, 0, size - 1, size - 1, 3, 3)
+
+        # Буква или '*'
+        if letter == "*":
+            font = QFont("Arial", 24, QFont.Bold)
+            txt_rect = QRect(4, 2, size - 6, size - 8)
+        else:
+            font = QFont("Arial", 20, QFont.Bold)
+            txt_rect = QRect(6, 0, size - 8, size - 10)
+        p.setFont(font)
+
+        if remaining > 0:
+            p.setPen(QColor(255, 245, 225, 190))
+            for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+                p.drawText(txt_rect.adjusted(dx, dy, dx, dy), Qt.AlignCenter, letter)
+            p.setPen(QColor("#140c05"))
+        else:
+            p.setPen(QColor(20, 12, 5, 120))
+        p.drawText(txt_rect, Qt.AlignCenter, letter)
+
+        # Номинал очков в правом нижнем углу
+        if points > 0:
+            p.setFont(QFont("Arial", 9, QFont.Bold))
+            p.setPen(QColor("#140c05") if remaining > 0 else QColor(20, 12, 5, 120))
+            p.drawText(
+                QRect(0, 0, size - 5, size - 3),
+                Qt.AlignRight | Qt.AlignBottom,
+                str(points),
+            )
+
+        # Затемнение всей фишки, если остаток 0
+        if remaining == 0:
+            p.fillRect(rect, QColor(14, 42, 44, 125))
+
+        # Тёмный квадратный бейдж остатка в левом нижнем углу
+        badge_sz = 18
+        badge_rect = QRect(2, size - badge_sz - 2, badge_sz, badge_sz)
+        p.setBrush(QColor("#2c251d" if remaining > 0 else "#1d2828"))
+        p.setPen(QPen(QColor("#6d5840" if remaining > 0 else "#3e4d4d"), 1))
+        p.drawRoundedRect(badge_rect, 3, 3)
+
+        p.setFont(QFont("Arial", 10, QFont.Bold))
+        p.setPen(QColor("#ffffff" if remaining > 0 else "#7d8c8c"))
+        p.drawText(badge_rect, Qt.AlignCenter, str(remaining))
+
+        p.end()
+        lbl.setPixmap(pix)
+        return lbl
 
 class GameStatsDialog(QDialog):
     """Окно статистики текущей партии и за всё время."""

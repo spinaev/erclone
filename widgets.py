@@ -352,11 +352,12 @@ class ScoreBoard(QWidget):
 
 class BagBadge(QWidget):
     """Спрайт мешка с количеством оставшихся букв и поддержкой клика."""
-    def __init__(self, count: int = 117, on_click=None, parent=None):
+    def __init__(self, count: int = 117, on_click=None, on_right_click=None, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.count = count
         self.on_click = on_click
+        self.on_right_click = on_right_click
         self.is_open = False
         self.setFixedSize(78, 82)
         self._sync_state()
@@ -368,11 +369,12 @@ class BagBadge(QWidget):
     def _sync_state(self):
         if not self.can_swap:
             self.is_open = False
-            self.setCursor(Qt.ArrowCursor)
-            self.setToolTip("Обмен недоступен (в мешке меньше 7 букв)")
+            self.setCursor(Qt.PointingHandCursor if self.on_right_click else Qt.ArrowCursor)
+            self.setToolTip("Обмен недоступен (в мешке меньше 7 букв)\nПКМ — посмотреть оставшиеся в мешке фишки")
         else:
             self.setCursor(Qt.PointingHandCursor)
-            self.setToolTip("Отменить обмен букв" if self.is_open else "Поменять буквы")
+            base_tip = "Отменить обмен букв" if self.is_open else "Поменять буквы"
+            self.setToolTip(f"{base_tip}\nПКМ — посмотреть оставшиеся в мешке фишки")
 
     def set_count(self, count: int):
         self.count = count
@@ -390,6 +392,10 @@ class BagBadge(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and self.can_swap and self.on_click:
             self.on_click()
+            return
+        if event.button() == Qt.RightButton and self.on_right_click:
+            self.on_right_click()
+            return
         super().mousePressEvent(event)
 
     def paintEvent(self, event):

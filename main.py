@@ -16,7 +16,7 @@ from widgets import (
 )
 from board_logic import BoardLogicMixin
 from bot import EruditBot
-from dialogs import show_message, ask_confirm, MoveHistoryDialog, GameStatsDialog
+from dialogs import show_message, ask_confirm, MoveHistoryDialog, GameStatsDialog, BagContentsDialog
 from engine import GameEngine, RUSSIAN_BAG
 from stats import GameStats
 from turn_logic import TurnLogicMixin
@@ -137,7 +137,12 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         # Мешок со счётчиком (строго над кругом)
         self.swap_mode = False
         self.sort_rack_fn = sort_rack_tiles
-        self.bag_badge = BagBadge(117, on_click=self.toggle_swap_mode, parent=sidebar)
+        self.bag_badge = BagBadge(
+            117,
+            on_click=self.toggle_swap_mode,
+            on_right_click=self.show_bag_contents,
+            parent=sidebar,
+        )
         self.bag_badge.move(29, 495)
 
         # Главная кнопка хода (в центре нижнего круга)
@@ -163,6 +168,11 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.stats = GameStats()
         self._bot_init_scheduled = False
         self.start_new_game()
+
+    def show_bag_contents(self):
+        unseen_tiles = list(self.engine.bag.tiles) + list(self.engine.bot_rack)
+        dlg = BagContentsDialog(unseen_tiles, self)
+        dlg.exec_()
 
     def showEvent(self, event):
         super().showEvent(event)
