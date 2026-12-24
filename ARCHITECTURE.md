@@ -3,27 +3,27 @@
 Клон русского «Эрудита» (Scrabble) на Python 3 + PyQt5 с ботом-соперником.
 
 ## 1. Структура файлов
-* **`config.py`**: `BONUS_MAP`, `cut_px(...)`, синглтон `SpriteAtlas` (`ATLAS`, `init_atlas()`).
-* **`erdict.py`**: `download_dictionary(out_file="ru_words.txt")`, `download_description(word, lang="", timeout=15.0) -> str`, `ErdictError`.
-* **`engine.py`**: `RUSSIAN_BAG`, `TileBag`, личные словари (`~/.local/share/erclone/inc.txt`, `exc.txt`), `GameEngine` (`validate_and_score_move` с `last_unknown_words`, `_calc_word_scores`, `apply_move`, `add_user_word`, `remove_user_word`).
-* **`stats.py`**: `VOWELS`, `ALPHABET_ORDER`, `GameStats` — статистика текущей партии и накопительная в `stats.json`.
+* **`config.py`**: `BONUS_MAP`, `resource_path(rel_path)` (с поддержкой `sys._MEIPASS`), `cut_px(...)`, синглтон `SpriteAtlas` (`ATLAS`, `init_atlas()`, ресурсы из `data/`).
+* **`erdict.py`**: `download_dictionary(out_file=...)`, `download_description(word, lang="", timeout=15.0) -> str`, `ErdictError`.
+* **`engine.py`**: `RUSSIAN_BAG`, `TileBag`, `load_dictionary` (хранит/обновляет `ru_words.txt` в `~/.local/share/erclone/`, при отсутствии копирует из `data/ru_words.txt` через `resource_path`), личные словари (`inc.txt`, `exc.txt`), `GameEngine` (`validate_and_score_move` с `last_unknown_words`, `_calc_word_scores`, `apply_move`, `add_user_word`, `remove_user_word`).
+* **`stats.py`**: `VOWELS`, `ALPHABET_ORDER`, `GameStats` — статистика текущей партии и накопительная в `~/.local/share/erclone/stats.json`.
 * **`bot_trie.py`**: `ALPHABET_BY_FREQ`, `GADDAG_SEP` (`'>'`), `make_fast_rack`, `insert_gaddag_word`, `TrieSearchMixin` (`_cross_word_cache`).
 * **`bot_multiword.py`**: `MultiWordMixin` (`_generate_valid_blocks`, `_build_cross_blocks`, `_extend_valid_blocks_with_branches`, `_try_finish_7_tiles`).
 * **`bot.py`**: `EruditBot(TrieSearchMixin, MultiWordMixin)` — сборка `gaddag_root` (с `time.sleep(0.001)` каждые 2500 слов), `add_word_live`, `clear_cache`, `find_best_move(rack)`.
-* **`widgets.py`**: `TileWidget` (красный угловой бейдж для `*`), `BoardCell`, `BoardWidget`, `RackFrame`, `RackSlot`, `SpriteActionButton`, кликабельный `ScoreBoard`, `BagBadge` (ЛКМ — обмен, ПКМ — остаток), `CenterAreaWidget`, `SidebarFrame`.
+* **`widgets.py`**: `TileWidget` (красный угловой бейдж для `*`), `BoardCell`, `BoardWidget`, `RackFrame`, `RackSlot`, `SpriteActionButton` (поддержка `custom_pixmap` для штатных иконок `QStyle`), кликабельный `ScoreBoard`, `BagBadge` (ЛКМ — обмен, ПКМ — остаток), `CenterAreaWidget`, `SidebarFrame`.
 * **`dialogs.py`**:
   * База и хелперы: `StyledDialog` (палитра `#0e2a2c` + рамка `#d49b3b`), `make_action_button`, `make_styled_scroll_area`, `render_wood_tile_pixmap`, `_MiniBoardPreview`, `_build_styled_msgbox`.
-  * Окна и сообщения: `BlankLetterDialog`, `MoveHistoryDialog`, `WordDescriptionsDialog` (кнопка «Удалить из словаря»), `DictSearchDialog` (3 режима поиска по словарю), `HintDialog` (подсказка хода на уменьшенной копии доски), `GameStatsDialog`, `BagContentsDialog`, `show_message`, `ask_confirm`, `ask_game_over` (кнопка «Детали»).
+  * Окна и сообщения: `BlankLetterDialog`, `MoveHistoryDialog`, `WordDescriptionsDialog` (кнопка «Удалить из словаря»), `DictSearchDialog` (3 режима поиска по словарю), `HintDialog` (подсказка хода на уменьшенной копии доски), `HelpDialog` (краткая справка по управлению), `GameStatsDialog`, `BagContentsDialog`, `show_message`, `ask_confirm`, `ask_game_over` (кнопка «Детали»).
 * **`board_logic.py`**: `BoardLogicMixin` — drag-and-drop, возврат фишек (`recall_tiles`), забор `*` с поля (`reset_taken_stars`, `_find_move_with_stars`, `_find_bot_move_with_stars`), `highlight_bot_move`, клик по фишке на поле (`on_board_tile_clicked`, `_get_word_description_cached`, `_remove_word_from_user_dict`).
 * **`turn_logic.py`**: `TurnLogicMixin` — ходы (`on_turn_clicked`, `make_bot_turn`), `bot_overlay`, `refill_rack`, `toggle_swap_mode`, `record_history`, `update_action_states`, `finish_game`.
-* **`main.py`**: `BotInitWorker(QThread)`, `EruditMainWindow`, `show_move_history`, `show_bag_contents`, `show_dict_search`, `show_move_hint`, `confirm_surrender`, `start_new_game`, `sort_rack_tiles`.
+* **`main.py`**: `BotInitWorker(QThread)`, `EruditMainWindow`, `show_move_history`, `show_bag_contents`, `show_dict_search`, `show_move_hint`, `show_help`, `confirm_surrender`, `start_new_game`, `sort_rack_tiles`.
 * **`test_bot.py`**: тесты бота на 16 позициях.
 
 ## 2. Контракты и данные
 * **Поле и фишки**: координаты `(row, col)` в `0..14` (центр `(7, 7)`); `placed`: `list[tuple[r, c, letter, points]]`; `find_best_move` -> `tuple[placed, score, words, used_indices] | None`.
 * **GADDAG (`bot.gaddag_root`)**: вложенные `dict`, разделитель `'>'`, конец слова — `""`.
 * **Проверка в `GameEngine`**: `last_word_scores`, `last_bingo_bonus` (`15` за 7 новых фишек без учёта подменённых `*`), `last_unknown_words`.
-* **Файлы пользователя (`~/.local/share/erclone/`)**: `inc.txt`, `exc.txt`, `stats.json`.
+* **Файлы пользователя (`~/.local/share/erclone/`)**: `ru_words.txt`, `inc.txt`, `exc.txt`, `stats.json`; предзагруженные ресурсы и базовый словарь лежат в `data/` и разрешаются через `resource_path()`.
 * **Состояние партии**: `move_history` (`turn`, `actor`, `text`, `score`, `words`), `game_over`, `final_turn_pending`, `consecutive_passes` (лимит `4`), LRU-кеш толкований `self._desc_cache` (200 записей).
 * **Поиск (`DictSearchDialog`)**: `_last_query`, `_last_mode`, `MAX_RESULTS = 300`.
 
@@ -32,4 +32,4 @@
 2. **Старт и правила**: в ряд `7` (`4..10`) ставится случайное слово из 7 букв; слова уникальны за партию (`used_words`); при неизвестных словах игрока предлагается добавить их в `inc.txt`.
 3. **Звёзды (`*`) и подсветка**: на поле `*` с буквой имеет красный бейдж; заблокированную `*` можно подменить совпадающей буквой (при неиспользовании `*` возвращается на поле; бот и подсказка учитывают забранные `*` через `_find_move_with_stars`). Ход бота подсвечивается `tile_bot` и `tile_used`.
 4. **Мешок и финал**: ЛКМ по мешку — обмен (при `remaining >= 7`, засчитывается как пас), ПКМ — `BagContentsDialog`. Конец партии при пустом мешке и опустошении лотка (с соблюдением равенства ходов) или при 4 пасах подряд; остаток фишек не вычитается.
-5. **Словарь, история, толкования и подсказка**: клик по фишке на поле или слову/счёту в `MoveHistoryDialog` открывает `WordDescriptionsDialog`. `DictSearchDialog` (`btn_dict`) ищет по маске (`*`/`?`), `re` и анаграммам из букв (включая кнопку «Из лотка») и запоминает запрос/режим. `HintDialog` (`btn_hint` -> `show_move_hint`) рассчитывает лучший ход для полных 7 фишек руки без изменения текущей раскладки на поле и отображает его на уменьшенной копии доски `450x450` с кликабельными словами.
+5. **Словарь, история, толкования, подсказка и справка**: клик по фишке на поле или слову/счёту в `MoveHistoryDialog` открывает `WordDescriptionsDialog`. `DictSearchDialog` (`btn_dict`) ищет по маске (`*`/`?`), `re` и анаграммам из букв (включая кнопку «Из лотка») и запоминает запрос/режим. `HintDialog` (`btn_hint`) рассчитывает лучший ход для полных 7 фишек руки без изменения текущей раскладки на поле и отображает его на уменьшенной копии доски `450x450`. `HelpDialog` (`btn_help`) показывает краткую справку по управлению.

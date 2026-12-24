@@ -179,7 +179,7 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.bot_overlay.hide()
 
         # Инициализируем игровой движок и словарь
-        self.engine = GameEngine("ru_words.txt")
+        self.engine = GameEngine()
         self.bot = None
         self.stats = GameStats()
         self._bot_init_scheduled = False

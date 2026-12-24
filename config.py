@@ -1,5 +1,7 @@
 import os
+import sys
 from PyQt5.QtGui import QPixmap, QImage, QColor
+
 
 BONUS_MAP = {
     (0, 0): "3W", (0, 3): "2L", (0, 7): "3W", (0, 11): "2L", (0, 14): "3W",
@@ -18,6 +20,11 @@ BONUS_MAP = {
     (13, 1): "2W", (13, 5): "3L", (13, 9): "3L", (13, 13): "2W",
     (14, 0): "3W", (14, 3): "2L", (14, 7): "3W", (14, 11): "2L", (14, 14): "3W",
 }
+
+def resource_path(rel_path: str) -> str:
+    """Возвращает абсолютный путь к ресурсу рядом с config.py (или внутри PyInstaller bundle)."""
+    base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base_dir, rel_path)
 
 def cut_px(sheet: QPixmap, x: int, y: int, w: int, h: int, clear_white=True, trim=True) -> QPixmap:
     sub = sheet.copy(x, y, w, h)
@@ -53,19 +60,18 @@ class SpriteAtlas:
         self.board_full = None
         self.rack_vert = None
         self.sidebar_bg = None
+        self.center_bg = None
 
-        if os.path.exists("data/board_sheet.png"):
-            b = QPixmap("data/board_sheet.png")
-            self.board_full = b.copy(
-                44, 44, 677, 677
-            )
+        board_path = resource_path("data/board_sheet.png")
+        if os.path.exists(board_path):
+            b = QPixmap(board_path)
+            self.board_full = b.copy(44, 44, 677, 677)
             # Вертикальная плашка справа
-            self.rack_vert = cut_px(
-                b, 881, 37, 94, 687, True
-            )
+            self.rack_vert = cut_px(b, 881, 37, 94, 687, True)
 
-        if os.path.exists("data/sprites.png"):
-            s = QPixmap("data/sprites.png")
+        sprites_path = resource_path("data/sprites.png")
+        if os.path.exists(sprites_path):
+            s = QPixmap(sprites_path)
 
             # Текстура деревянной фишки (верхний ряд, размер плашек 110x110)
             self.sprites["tile_wood"] = cut_px(s, 107, 0, 103, 103, False)
@@ -88,7 +94,6 @@ class SpriteAtlas:
             # Нижний ряд: табло счёта, мешок, флаг
             self.sprites["score_vs_bot"] = cut_px(s, 4, 788, 122, 114, False)
             self.sprites["flag_white"] = cut_px(s, 892, 788, 98, 116, False)
-            self.sprites["bag_red_open"] = cut_px(s, 530, 788, 118, 110, False)
             self.sprites["bag_red_open"] = cut_px(s, 530, 788, 118, 110, False, False)
             self.sprites["bag_red"] = cut_px(s, 408, 788, 118, 110, False, False)
 
@@ -98,18 +103,26 @@ class SpriteAtlas:
                     c = bag_img.pixelColor(px, py)
                     if c.alpha() > 0:
                         bag_img.setPixelColor(
-                            px, py,
-                            QColor(int(c.red() * 0.45), int(c.green() * 0.45), int(c.blue() * 0.45), c.alpha())
+                            px,
+                            py,
+                            QColor(
+                                int(c.red() * 0.45),
+                                int(c.green() * 0.45),
+                                int(c.blue() * 0.45),
+                                c.alpha(),
+                            ),
                         )
             self.sprites["bag_grey"] = QPixmap.fromImage(bag_img)
 
-        if os.path.exists("data/bg.png"):
-            bg_sheet = QPixmap("data/bg.png")
+        bg_path = resource_path("data/bg.png")
+        if os.path.exists(bg_path):
+            bg_sheet = QPixmap(bg_path)
             # Вертикальная деревянная панель с круглым гнездом внизу
             self.sidebar_bg = bg_sheet.copy(890, 0, 134, 800)
 
-        if os.path.exists("data/list_bg.png"):
-            self.center_bg = QPixmap("data/list_bg.png")
+        list_bg_path = resource_path("data/list_bg.png")
+        if os.path.exists(list_bg_path):
+            self.center_bg = QPixmap(list_bg_path)
 
 ATLAS = None
 

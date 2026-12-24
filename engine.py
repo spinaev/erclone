@@ -1,8 +1,9 @@
 import os
 import random
+import shutil
 import time
 from erdict import download_dictionary
-from config import BONUS_MAP
+from config import BONUS_MAP, resource_path
 
 # Классический состав мешка русского Эрудита (количество, очки)
 RUSSIAN_BAG = {u"А": (10, 1),
@@ -67,8 +68,19 @@ def _read_user_word_list(file_path: str) -> list[str]:
     return words
 
 
-def load_dictionary(dict_path: str = "ru_words.txt", max_age_sec: int = 86400) -> list:
-    """Скачивает словарь, если файла нет или он старше суток, и применяет личные inc.txt / exc.txt."""
+def load_dictionary(dict_path: str | None = None, max_age_sec: int = 86400) -> list:
+    """Готовит словарь в ~/.local/share/erclone/ru_words.txt (копируя из data/ при отсутствии),
+    обновляет при устаревании и применяет личные inc.txt / exc.txt.
+    """
+    user_dir = get_user_dict_dir()
+    if dict_path is None:
+        dict_path = os.path.join(user_dir, "ru_words.txt")
+
+    if not os.path.exists(dict_path):
+        bundled = resource_path(os.path.join("data", os.path.basename(dict_path)))
+        if os.path.isfile(bundled):
+            shutil.copy2(bundled, dict_path)
+
     file_exists = os.path.exists(dict_path)
     is_outdated = True
 
@@ -88,7 +100,6 @@ def load_dictionary(dict_path: str = "ru_words.txt", max_age_sec: int = 86400) -
         with open(dict_path, "r", encoding="utf-8") as f:
             raw_words = [line.strip() for line in f if line.strip()]
 
-    user_dir = get_user_dict_dir()
     inc_words = _read_user_word_list(os.path.join(user_dir, "inc.txt"))
     exc_words = set(_read_user_word_list(os.path.join(user_dir, "exc.txt")))
 
@@ -124,7 +135,7 @@ class TileBag:
 
 class GameEngine:
     """Логика проверки ходов, слов и подсчёта очков."""
-    def __init__(self, dict_path: str = "ru_words.txt"):
+    def __init__(self, dict_path: str | None = None):
         self.word_list = load_dictionary(dict_path)
         self.words = set(self.word_list)
         self.bag = TileBag()

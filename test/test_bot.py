@@ -411,11 +411,11 @@ def render_ascii_board(board: dict, placed: list):
 
     print("   +" + "---" * 15 + "+")
 
-def run_test(test, number, dict_path: str = "ru_words.txt", verbose = True, engine = None, bot = None):
+def run_test(test, number, verbose = True, engine = None, bot = None):
     board_ascii = test[number]["board"]
     rack_str = test[number]["letters"]
     if not engine:
-        engine = GameEngine(dict_path)
+        engine = GameEngine()
     if not bot:
         bot = EruditBot(engine)
     load_board_from_ascii(engine, board_ascii)
