@@ -1,3 +1,4 @@
+import sys
 from collections import OrderedDict
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QApplication
@@ -11,6 +12,102 @@ class BoardLogicMixin:
     """Миксин с логикой доски: размещение фишек, drag-and-drop, забор звёзд и подсветка хода бота."""
 
     MAX_DESC_CACHE = 200
+
+    def _collect_player_turn_rack(self, context: str = "") -> tuple[list[tuple[str, int]], dict[tuple[int, int], tuple[str, int]]]:
+        """Собирает исходный лоток игрока до текущего хода с учётом забранных с поля звёзд (*)."""
+        player_rack = []
+        restored_stars = {}
+
+        # 1. Фишки из слотов лотка (кроме временно забранных с поля звёзд)
+        for slot in self.rack_slots:
+            t = slot.tile
+            if t is None:
+                continue
+            if getattr(t, "star_board_pos", None) is not None:
+                restored_stars[t.star_board_pos] = (t.letter, 0)
+                continue
+            ltr = "*" if t.is_blank else t.letter
+            pts = 0 if t.is_blank else t.points
+            player_rack.append((ltr, pts))
+
+        # 2. Незафиксированные фишки на доске (отсутствующие в self.engine.board) + реальные подмены *
+        for (r, c), cell in self.cells.items():
+            t = cell.tile
+            if t is None:
+                continue
+            if (r, c) not in self.engine.board:
+                if getattr(t, "star_board_pos", None) is not None:
+                    restored_stars[t.star_board_pos] = (t.letter, 0)
+                else:
+                    ltr = "*" if t.is_blank else t.letter
+                    pts = 0 if t.is_blank else t.points
+                    player_rack.append((ltr, pts))
+            elif (r, c) in restored_stars:
+                player_rack.append((t.letter, t.points))
+
+        if len(player_rack) > 7:
+            self._log_rack_overflow(context, player_rack, restored_stars)
+
+        return player_rack, restored_stars
+
+    def _log_rack_overflow(self, context: str, player_rack: list, restored_stars: dict):
+        """Пишет в stderr подробный дамп состояния лотка и поля при len(player_rack) > 7."""
+
+        rack_dump = [
+            (
+                i,
+                s.tile.letter,
+                s.tile.points,
+                s.tile.is_blank,
+                getattr(s.tile, "star_board_pos", None),
+            )
+            for i, s in enumerate(self.rack_slots)
+            if s.tile is not None
+        ]
+        unplaced_dump = [
+            (
+                (r, c),
+                cell.tile.letter,
+                cell.tile.points,
+                cell.tile.is_blank,
+                getattr(cell.tile, "star_board_pos", None),
+            )
+            for (r, c), cell in self.cells.items()
+            if cell.tile is not None and (r, c) not in self.engine.board
+        ]
+        star_cells_dump = [
+            (
+                (r, c),
+                cell.tile.letter if cell.tile else None,
+                cell.tile.is_blank if cell.tile else None,
+                getattr(cell, "was_star_cell", False),
+                (r, c) in self.engine.board,
+            )
+            for (r, c), cell in self.cells.items()
+            if getattr(cell, "was_star_cell", False)
+            or (cell.tile is not None and cell.tile.is_blank)
+        ]
+        board_rows = [
+            "".join(
+                self.engine.board[(r, c)][0] if (r, c) in self.engine.board else "."
+                for c in range(15)
+            )
+            for r in range(15)
+        ]
+
+        print(
+            f"\n=== [WARN] {context or '_collect_player_turn_rack'}: len(player_rack) > 7 ===\n"
+            f"player_rack ({len(player_rack)}): {player_rack}\n"
+            f"restored_stars: {restored_stars}\n"
+            f"rack_slots: {rack_dump}\n"
+            f"unplaced_board_tiles: {unplaced_dump}\n"
+            f"star_cells: {star_cells_dump}\n"
+            f"bag_remaining: {self.engine.bag.remaining}, "
+            f"turn: {len(self.move_history)}\n"
+            "board:\n" + "\n".join(board_rows) + "\n"
+            "=============================================================\n",
+            file=sys.stderr,
+        )
 
     def _get_word_description_cached(self, word: str) -> tuple[str, bool]:
         """Возвращает (текст, is_error) с LRU-кешем на 200 записей (включая отсутствующие слова)."""

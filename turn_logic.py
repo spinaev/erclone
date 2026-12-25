@@ -15,35 +15,7 @@ class TurnLogicMixin:
 
     def _check_humiliation_move(self, actual_score: int):
         """Проверяет лучший ход из исходных фишек игрока и показывает диалог, если можно было набрать больше."""
-        player_rack = []
-        restored_stars = {}
-
-        # 1. Фишки из слотов лотка (кроме временно забранных с поля звёзд)
-        for slot in self.rack_slots:
-            t = slot.tile
-            if t is None:
-                continue
-            if getattr(t, "star_board_pos", None) is not None:
-                restored_stars[t.star_board_pos] = (t.letter, 0)
-                continue
-            ltr = "*" if t.is_blank else t.letter
-            pts = 0 if t.is_blank else t.points
-            player_rack.append((ltr, pts))
-
-        # 2. Незафиксированные фишки на доске (отсутствующие в self.engine.board) + подмены *
-        for (r, c), cell in self.cells.items():
-            t = cell.tile
-            if t is None:
-                continue
-            if (r, c) not in self.engine.board:
-                if getattr(t, "star_board_pos", None) is not None:
-                    restored_stars[t.star_board_pos] = (t.letter, 0)
-                else:
-                    ltr = "*" if t.is_blank else t.letter
-                    pts = 0 if t.is_blank else t.points
-                    player_rack.append((ltr, pts))
-            elif getattr(cell, "was_star_cell", False):
-                player_rack.append((t.letter, t.points))
+        player_rack, restored_stars = self._collect_player_turn_rack("_check_humiliation_move")
 
         if not player_rack:
             return
