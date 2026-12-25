@@ -26,7 +26,7 @@ from PyQt5.QtWidgets import (
 
 import config
 from engine import RUSSIAN_BAG
-from stats import ALPHABET_ORDER, GameStats
+from stats import ALPHABET_ORDER, VOWELS, GameStats
 from widgets import get_sprite
 
 # Единая палитра диалоговых окон (в стиле BagContentsDialog и BlankLetterDialog)
@@ -481,6 +481,7 @@ class GameStatsDialog(StyledDialog):
         outer.addWidget(self._build_metrics_frame(p_data, b_data))
         outer.addWidget(self._build_letters_scroll(p_data["drawn_tiles"], b_data["drawn_tiles"]), 1)
         return container
+
     def _build_metrics_frame(self, p_data: dict, b_data: dict) -> QFrame:
         metrics_frame = QFrame()
         metrics_frame.setStyleSheet(
@@ -498,8 +499,25 @@ class GameStatsDialog(StyledDialog):
                 lbl.setAlignment(Qt.AlignCenter)
             grid.addWidget(lbl, 0, col)
 
+        def _tile_breakdown(drawn: dict) -> tuple[int, int, int, str]:
+            total = sum(drawn.values())
+            vowels = sum(cnt for ch, cnt in drawn.items() if ch in VOWELS)
+            consonants = sum(cnt for ch, cnt in drawn.items() if ch != "*" and ch not in VOWELS)
+            if total > 0:
+                total_pts = sum(cnt * RUSSIAN_BAG.get(ch, (0, 0))[1] for ch, cnt in drawn.items())
+                avg_pts = f"{total_pts / total:.2f}"
+            else:
+                avg_pts = "0.00"
+            return total, vowels, consonants, avg_pts
+
+        p_total, p_vowels, p_cons, p_avg = _tile_breakdown(p_data["drawn_tiles"])
+        b_total, b_vowels, b_cons, b_avg = _tile_breakdown(b_data["drawn_tiles"])
+
         rows = [
-            ("Всего вытянуто фишек из мешка", sum(p_data["drawn_tiles"].values()), sum(b_data["drawn_tiles"].values())),
+            ("Всего вытянуто фишек из мешка", p_total, b_total),
+            ("Гласные", p_vowels, b_vowels),
+            ("Согласные", p_cons, b_cons),
+            ("Средняя стоимость фишки", p_avg, b_avg),
             ("Выставлено звёздочек на поле", p_data["stars_placed"], b_data["stars_placed"]),
             ("В начале хода только гласные", p_data["all_vowels_hands"], b_data["all_vowels_hands"]),
             ("В начале хода только согласные", p_data["all_consonants_hands"], b_data["all_consonants_hands"]),
@@ -1716,9 +1734,6 @@ def show_humiliation_dialog(
         font_size=16,
     )
 
-    while True:
-        msg.exec_()
-        if msg.clickedButton() == btn_show:
-            show_hint_callback()
-            continue
-        break
+    msg.exec_()
+    if msg.clickedButton() == btn_show:
+        show_hint_callback()

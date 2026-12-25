@@ -195,6 +195,17 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self._bot_init_scheduled = False
         self.start_new_game()
 
+    def keyPressEvent(self, event):
+        #if event.key() == Qt.Key_F2:
+        #    self.show_game_stats()
+        #    event.accept()
+        #    return
+        super().keyPressEvent(event)
+
+    def show_game_stats(self) -> None:
+        dlg = GameStatsDialog(self.stats, parent=self)
+        dlg.exec_()
+
     def show_settings(self):
         dlg = SettingsDialog(self.settings, self)
         if dlg.exec_():
