@@ -46,11 +46,12 @@ class EruditBot(TrieSearchMixin, MultiWordMixin):
 
         by_ratio = blocks[:800]
         by_abs = sorted(blocks, key=lambda x: x[0], reverse=True)[:400]
+        short_blocks = [b for b in blocks if len(b[1]) <= 2]
         multi_small = [b for b in blocks if len(b[2]) >= 2 and len(b[1]) <= 4]
 
         seen_pool = set()
         pool = []
-        for b in by_ratio + by_abs + multi_small:
+        for b in by_ratio + by_abs + short_blocks + multi_small:
             b_key = tuple(sorted((r, c, ltr) for r, c, ltr, _ in b[1]))
             if b_key not in seen_pool:
                 seen_pool.add(b_key)
