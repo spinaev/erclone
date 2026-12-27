@@ -1,4 +1,5 @@
 # -*- coding: UTF-8 -*-
+import html
 import re
 from collections import Counter
 
@@ -23,6 +24,7 @@ from PyQt5.QtWidgets import (
     QRadioButton,
     QButtonGroup,
     QCheckBox,
+    QSizePolicy,
 )
 
 import config
@@ -645,7 +647,9 @@ class MoveHistoryDialog(StyledDialog):
         """)
         self.main_layout.addWidget(score_bar)
 
-        scroll, list_layout = make_styled_scroll_area(content_margins=(4, 4, 6, 4), spacing=8)
+        self._scroll_area, list_layout = make_styled_scroll_area(
+            content_margins=(4, 4, 6, 4), spacing=8
+        )
 
         if not history:
             empty_lbl = QLabel("Ходов пока не было")
@@ -657,9 +661,9 @@ class MoveHistoryDialog(StyledDialog):
                 list_layout.addLayout(self._build_history_row(item))
 
         list_layout.addStretch(1)
-        self.main_layout.addWidget(scroll, 1)
+        self.main_layout.addWidget(self._scroll_area, 1)
         QTimer.singleShot(
-            0, lambda: scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+            0, lambda: self._scroll_area.verticalScrollBar().setValue(self._scroll_area.verticalScrollBar().maximum())
         )
 
         self.add_close_footer("ЗАКРЫТЬ")
@@ -679,12 +683,15 @@ class MoveHistoryDialog(StyledDialog):
         bubble_layout.setSpacing(4)
 
         if actor == "Старт":
+            bubble.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             bubble.setStyleSheet(
                 f"QFrame {{ background-color: {PANEL_BG}; border: 1px solid #2a5c5f; border-radius: 10px; }}"
             )
             lbl = QLabel(self._make_clickable_html(text, words, GOLD_BORDER))
             lbl.setTextFormat(Qt.RichText)
             lbl.setAlignment(Qt.AlignCenter)
+            lbl.setWordWrap(True)
+            lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             lbl.setStyleSheet(
                 f"color: {TEXT_SECONDARY}; font: bold 13px Arial; border: none; background: transparent;"
             )
@@ -694,14 +701,14 @@ class MoveHistoryDialog(StyledDialog):
                 lbl.linkActivated.connect(self._on_word_clicked)
             bubble_layout.addWidget(lbl)
             row_wrap.addStretch(1)
-            row_wrap.addWidget(bubble)
+            row_wrap.addWidget(bubble, 8)
             row_wrap.addStretch(1)
             return row_wrap
 
         is_player = actor == "Игрок"
         bg_color = PARCHMENT_BG if is_player else PARCHMENT_ALT
         header_color = "#2e7d32" if is_player else "#b71c1c"
-        bubble.setMaximumWidth(340)
+        bubble.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         bubble.setStyleSheet(
             f"QFrame {{ background-color: {bg_color}; border: 1.5px solid {WOOD_DARK}; border-radius: 10px; }}"
         )
@@ -739,6 +746,7 @@ class MoveHistoryDialog(StyledDialog):
         desc_lbl = QLabel(self._make_clickable_html(text, words, INK_DARK))
         desc_lbl.setTextFormat(Qt.RichText)
         desc_lbl.setWordWrap(True)
+        desc_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         desc_lbl.setStyleSheet(
             f"color: {INK_DARK}; font: bold 13px Arial; border: none; background: transparent;"
         )
@@ -750,9 +758,9 @@ class MoveHistoryDialog(StyledDialog):
 
         if is_player:
             row_wrap.addStretch(1)
-            row_wrap.addWidget(bubble)
+            row_wrap.addWidget(bubble, 4)
         else:
-            row_wrap.addWidget(bubble)
+            row_wrap.addWidget(bubble, 4)
             row_wrap.addStretch(1)
 
         return row_wrap
@@ -809,6 +817,15 @@ class MoveHistoryDialog(StyledDialog):
             parent=self,
         ).exec_()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(
+            0,
+            lambda: self._scroll_area.verticalScrollBar().setValue(
+                self._scroll_area.verticalScrollBar().maximum()
+            ),
+        )
+
 class WordDescriptionsDialog(StyledDialog):
     """Окно с толкованиями слов с возможностью удалить слово из личного словаря."""
 
@@ -839,18 +856,27 @@ class WordDescriptionsDialog(StyledDialog):
                     border-radius: 8px;
                 }}
             """)
-            card_layout = QVBoxLayout(card)
+            card_layout = QHBoxLayout(card)
             card_layout.setContentsMargins(12, 8, 12, 8)
-            card_layout.setSpacing(4)
+            card_layout.setSpacing(8)
 
-            top_bar = QHBoxLayout()
-            top_bar.setContentsMargins(0, 0, 0, 0)
-            title_lbl = QLabel(word.upper())
-            title_lbl.setStyleSheet(
-                "color: #2e7d32; font: bold 15px Arial; border: none; background: transparent;"
+            text_color = "#b71c1c" if is_error else INK_DARK
+            safe_word = html.escape(word.upper())
+            safe_desc = html.escape(desc).replace("\n", "<br>")
+
+            content_lbl = QLabel(
+                f'<div style="line-height: 125%;">'
+                f'<span style="color: #2e7d32; font-weight: bold;">{safe_word}</span><br>'
+                f'<span style="color: {text_color};">{safe_desc}</span>'
+                f'</div>'
             )
-            top_bar.addWidget(title_lbl)
-            top_bar.addStretch(1)
+            content_lbl.setTextFormat(Qt.RichText)
+            content_lbl.setWordWrap(True)
+            content_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            content_lbl.setStyleSheet(
+                "font: 17px Arial; border: none; background: transparent;"
+            )
+            card_layout.addWidget(content_lbl, 1)
 
             if is_user_word_fn and on_remove_word_fn and is_user_word_fn(word):
                 btn_del = QPushButton("Удалить из словаря")
@@ -870,25 +896,13 @@ class WordDescriptionsDialog(StyledDialog):
                         btn.setEnabled(False)
 
                 btn_del.clicked.connect(_handle_remove)
-                top_bar.addWidget(btn_del)
-
-            card_layout.addLayout(top_bar)
-
-            text_color = "#b71c1c" if is_error else INK_DARK
-            body_lbl = QLabel(desc)
-            body_lbl.setWordWrap(True)
-            body_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            body_lbl.setStyleSheet(
-                f"color: {text_color}; font: 13px Arial; border: none; background: transparent;"
-            )
-            card_layout.addWidget(body_lbl)
+                card_layout.addWidget(btn_del, 0, Qt.AlignTop)
 
             list_layout.addWidget(card)
 
         list_layout.addStretch(1)
         self.main_layout.addWidget(scroll, 1)
         self.add_close_footer("ЗАКРЫТЬ")
-
 
 def _build_styled_msgbox(
     parent,
