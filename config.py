@@ -28,11 +28,12 @@ def resource_path(rel_path: str) -> str:
     base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base_dir, rel_path)
 
-def _load_pixmap(p_path, region = None):
-    if os.path.exists(p_path):
+def _load_pixmap(p_path, region=None):
+    full_path = resource_path(p_path)
+    if os.path.exists(full_path):
         if region:
-            return QPixmap(p_path).copy(*region)
-        return QPixmap(p_path)
+            return QPixmap(full_path).copy(*region)
+        return QPixmap(full_path)
     return None
 
 class SpriteAtlas:
