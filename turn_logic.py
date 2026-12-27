@@ -200,6 +200,10 @@ class TurnLogicMixin:
                 return
             if self.get_placed_tiles():
                 self.recall_tiles()
+            unused_stars = self._get_unused_taken_star_positions()
+            if unused_stars:
+                for star_pos in unused_stars:
+                    self.reset_taken_stars(star_pos)
 
             self.swap_mode = True
             self.bag_badge.set_open(True)
@@ -214,6 +218,9 @@ class TurnLogicMixin:
             self.exit_swap_mode()
             self.update_action_states()
             return
+
+        if getattr(self, "settings", {}).get("humiliation_mode", False) and getattr(self, "bot", None) is not None:
+            self._check_humiliation_move(0)
 
         to_swap = []
         kept = []
@@ -328,6 +335,10 @@ class TurnLogicMixin:
             return
 
         confirm_move = getattr(self, "settings", {}).get("confirm_move", True)
+        humiliation_on = (
+            getattr(self, "settings", {}).get("humiliation_mode", False)
+            and getattr(self, "bot", None) is not None
+        )
 
         # Если какие-то звёзды (*) были забраны с поля, но так и остались в лотке — возвращаем их на места
         unused_stars = self._get_unused_taken_star_positions()
@@ -339,6 +350,8 @@ class TurnLogicMixin:
         placed_widgets = self.get_placed_tiles()
         if not placed_widgets:
             if not confirm_move or ask_confirm(self, "Пропуск хода", "Действительно хотите пропустить ход?"):
+                if humiliation_on:
+                    self._check_humiliation_move(0)
                 self.record_history("Игрок", "Пропуск хода", score=None)
                 self.highlight_bot_move([])
                 if self._register_non_word_turn():
@@ -382,7 +395,7 @@ class TurnLogicMixin:
             if not ask_confirm(self, "Подтверждение хода", f"Сделать ход: {words_str} (+{score})?"):
                 return
 
-        if getattr(self, "settings", {}).get("humiliation_mode", False) and getattr(self, "bot", None) is not None:
+        if humiliation_on:
             self._check_humiliation_move(score)
 
         self.highlight_bot_move([])
