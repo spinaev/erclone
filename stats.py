@@ -1,17 +1,13 @@
+# -*- coding: UTF-8 -*-
 import json
 import os
 from collections import Counter
 from typing import Iterable, Tuple
 
-from engine import get_user_dict_dir
+from engine import get_user_dict_dir, RUSSIAN_BAG
 
-VOWELS = frozenset("АЕЁИОУЫЭЮЯ")
-ALPHABET_ORDER = [
-    "А", "Б", "В", "Г", "Д", "Е", "Ж", "З", "И", "Й", "К",
-    "Л", "М", "Н", "О", "П", "Р", "С", "Т", "У", "Ф", "Х",
-    "Ц", "Ч", "Ш", "Щ", "Ъ", "Ы", "Ь", "Э", "Ю", "Я", "*",
-]
-
+VOWELS = frozenset("АЕИОУЫЭЮЯ")
+ALPHABET_ORDER = [a for a in RUSSIAN_BAG]
 
 def _empty_side_stats() -> dict:
     return {
@@ -52,11 +48,7 @@ class GameStats:
     def __init__(self):
         self.stats_path = os.path.join(get_user_dict_dir(), "stats.json")
         self.all_time = self._load_all_time()
-        self.current_game = {
-            "player": _empty_side_stats(),
-            "bot": _empty_side_stats(),
-        }
-        self._game_committed = False
+        self.reset_game()
 
     def _load_all_time(self) -> dict:
         data = _empty_all_time()

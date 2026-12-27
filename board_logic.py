@@ -1,3 +1,4 @@
+# -*- coding: UTF-8 -*-
 import sys
 from collections import OrderedDict
 from PyQt5.QtCore import Qt
@@ -18,32 +19,38 @@ class BoardLogicMixin:
         player_rack = []
         restored_stars = {}
 
-        # 1. Фишки из слотов лотка (кроме временно забранных с поля звёзд)
+        def _tile_to_item(tile):
+            ltr = "*" if tile.is_blank else tile.letter
+            pts = 0 if tile.is_blank else tile.points
+            return (ltr, pts)
+
+        # 1. Фишки из слотов лотка
         for slot in self.rack_slots:
             t = slot.tile
             if t is None:
                 continue
-            if getattr(t, "star_board_pos", None) is not None:
-                restored_stars[t.star_board_pos] = (t.letter, 0)
-                continue
-            ltr = "*" if t.is_blank else t.letter
-            pts = 0 if t.is_blank else t.points
-            player_rack.append((ltr, pts))
+            star_pos = getattr(t, "star_board_pos", None)
+            if star_pos is not None:
+                restored_stars[star_pos] = (t.letter, 0)
+            else:
+                player_rack.append(_tile_to_item(t))
 
-        # 2. Незафиксированные фишки на доске (отсутствующие в self.engine.board) + реальные подмены *
+        # 2. Новые фишки текущего хода на доске (собираем остаток player_rack и все перенесённые звёзды)
         for (r, c), cell in self.cells.items():
             t = cell.tile
-            if t is None:
+            if t is None or (r, c) in self.engine.board:
                 continue
-            if (r, c) not in self.engine.board:
-                if getattr(t, "star_board_pos", None) is not None:
-                    restored_stars[t.star_board_pos] = (t.letter, 0)
-                else:
-                    ltr = "*" if t.is_blank else t.letter
-                    pts = 0 if t.is_blank else t.points
-                    player_rack.append((ltr, pts))
-            elif (r, c) in restored_stars:
-                player_rack.append((t.letter, t.points))
+            star_pos = getattr(t, "star_board_pos", None)
+            if star_pos is not None:
+                restored_stars[star_pos] = (t.letter, 0)
+            else:
+                player_rack.append(_tile_to_item(t))
+
+        # 3. Реальные фишки, положенные на старые места снятых с поля звёзд
+        for star_pos in restored_stars:
+            cell = self.cells.get(star_pos)
+            if cell is not None and cell.tile is not None:
+                player_rack.append((cell.tile.letter, cell.tile.points))
 
         if len(player_rack) > 7:
             self._log_rack_overflow(context, player_rack, restored_stars)
@@ -212,51 +219,49 @@ class BoardLogicMixin:
         tile.show()
         target_widget.tile = tile
 
-    def reset_taken_stars(self):
-        """Возвращает забранную с поля звезду (*) обратно на её место, а замещающую букву — в лоток."""
-        taken_star = None
+    def reset_taken_stars(self, orig_pos: tuple[int, int] | None = None):
+        """Возвращает забранную с поля звезду (*) обратно на её место, а замещающую букву — в лоток.
+        Если orig_pos is None, возвращает все забранные за текущий ход звёзды.
+        """
+        taken_stars = []
         for slot in self.rack_slots:
-            if slot.tile and getattr(slot.tile, "star_board_pos", None) is not None:
-                taken_star = slot.tile
-                slot.tile = None
-                break
-        if taken_star is None:
-            for cell in self.cells.values():
-                if cell.tile and not cell.locked and getattr(cell.tile, "star_board_pos", None) is not None:
-                    taken_star = cell.tile
-                    cell.tile = None
-                    break
+            t = slot.tile
+            pos = getattr(t, "star_board_pos", None) if t else None
+            if pos is not None and (orig_pos is None or pos == orig_pos):
+                taken_stars.append((slot, t))
+        for cell in self.cells.values():
+            t = cell.tile
+            pos = getattr(t, "star_board_pos", None) if (t and not cell.locked) else None
+            if pos is not None and (orig_pos is None or pos == orig_pos):
+                taken_stars.append((cell, t))
 
-        if taken_star is None:
-            return
+        for container, taken_star in taken_stars:
+            container.tile = None
+            pos = taken_star.star_board_pos
+            orig_cell = self.cells[pos]
 
-        orig_pos = taken_star.star_board_pos
-        orig_cell = self.cells[orig_pos]
+            sub_tile = orig_cell.tile
+            if sub_tile and sub_tile is not taken_star:
+                orig_cell.tile = None
+                sub_tile.locked = False
+                sub_tile.render_tile()
+                target_idx = sub_tile.last_rack_pos
+                if (
+                    target_idx is None
+                    or not (0 <= target_idx < len(self.rack_slots))
+                    or self.rack_slots[target_idx].tile is not None
+                ):
+                    target_idx = next((i for i, s in enumerate(self.rack_slots) if s.tile is None), 0)
+                self.place_tile_into_slot(sub_tile, self.rack_slots[target_idx], "rack", target_idx)
 
-        # Возвращаем замещающую букву с orig_pos в лоток
-        sub_tile = orig_cell.tile
-        if sub_tile and sub_tile is not taken_star:
-            orig_cell.tile = None
-            sub_tile.locked = False
-            sub_tile.render_tile()
-            target_idx = sub_tile.last_rack_pos
-            if (
-                target_idx is None
-                or not (0 <= target_idx < len(self.rack_slots))
-                or self.rack_slots[target_idx].tile is not None
-            ):
-                target_idx = next((i for i, s in enumerate(self.rack_slots) if s.tile is None), 0)
-            self.place_tile_into_slot(sub_tile, self.rack_slots[target_idx], "rack", target_idx)
-
-        # Возвращаем звезду на orig_pos и снова блокируем её
-        taken_star.letter = taken_star.star_orig_letter
-        taken_star.points = 0
-        taken_star.locked = True
-        taken_star.star_board_pos = None
-        taken_star.render_tile()
-        orig_cell.locked = True
-        orig_cell.was_star_cell = False
-        self.place_tile_into_slot(taken_star, orig_cell, "board", orig_pos)
+            taken_star.letter = taken_star.star_orig_letter
+            taken_star.points = 0
+            taken_star.locked = True
+            taken_star.star_board_pos = None
+            taken_star.render_tile()
+            orig_cell.locked = True
+            orig_cell.was_star_cell = False
+            self.place_tile_into_slot(taken_star, orig_cell, "board", pos)
 
     def handle_tile_move(self, payload: str, destination):
         if self.swap_mode or getattr(self, "game_over", False):
@@ -281,7 +286,7 @@ class BoardLogicMixin:
         # Если пытаются убрать в лоток фишку, которая подменила звезду — возвращаем всю пару назад
         if src_type == "board" and dst_type in ("rack", "rack_auto"):
             if getattr(src_widget, "was_star_cell", False):
-                self.reset_taken_stars()
+                self.reset_taken_stars(src_pos)
                 self.update_action_states()
                 return
 
@@ -308,13 +313,11 @@ class BoardLogicMixin:
         # На клетку с зафиксированной фишкой ставить нельзя, КРОМЕ заблокированной звезды (*)
         if dst_type == "board" and dst_widget.tile is not None and dst_widget.locked:
             existing_tile = dst_widget.tile
-            already_took_star = any(getattr(c, "was_star_cell", False) for c in self.cells.values())
             if (
                 existing_tile.is_blank
                 and not tile.is_blank
                 and src_type == "rack"
                 and tile.letter == existing_tile.letter
-                and not already_took_star
             ):
                 existing_tile.star_board_pos = dst_pos
                 existing_tile.star_orig_letter = existing_tile.letter

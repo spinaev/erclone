@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# -*- coding: UTF-8 -*-
 
 import os
 import sys
@@ -22,23 +23,10 @@ from dialogs import (
     SettingsDialog
 )
 from engine import GameEngine, RUSSIAN_BAG
-from stats import GameStats
+from stats import GameStats, VOWELS
 from turn_logic import TurnLogicMixin
 
-VOWELS = set("АЕИОУЫЭЮЯ")
 SPECIAL_CONSONANTS = {"Ъ": 0, "Ь": 1, "Й": 2}
-
-def sort_rack_tiles(letters_with_points):
-    def sort_key(item):
-        ch, pts = item
-        if ch == "*":
-            return (2, 0, 0, ch)
-        if ch in VOWELS:
-            return (1, 0, -pts, ch)
-        spec_order = SPECIAL_CONSONANTS.get(ch, 3)
-        return (0, spec_order, -pts, ch)
-
-    return sorted(letters_with_points, key=sort_key)
 
 class BotInitWorker(QThread):
     """Фоновый поток для сборки GADDAG-структуры EruditBot без заморозки UI."""
@@ -57,6 +45,17 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         super().__init__()
         self.settings = load_settings()
         self.setWindowTitle("Эрудит (PyQt5)")
+        self.swap_mode = False
+        self.bot = None
+        self._bot_init_scheduled = False
+
+        self.make_ui()
+
+        self.engine = GameEngine()
+        self.stats = GameStats()
+        self.start_new_game()
+
+    def make_ui(self):
         self.setStyleSheet("""
             QMainWindow {
                 background-color: #143638;
@@ -123,46 +122,24 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.score_board.setParent(sidebar)
         self.score_board.move(22, 8)
 
-        # Кнопки действий
-        self.btn_flag = SpriteActionButton("flag_white", "🏳", "Сдаться", offset=(-2, 3), parent=sidebar)
-        self.btn_flag.move(37, 102)
-        self.btn_flag.clicked.connect(self.confirm_surrender)
+        buttons = [
+            ("btn_flag", "flag_white", None, "🏳", "Сдаться", 34, (-2, 3), (37, 102), self.confirm_surrender),
+            ("btn_hint", "hint_on", None, "💡", "Подсказка хода", 34, (1, 1), (37, 170), self.show_move_hint),
+            ("btn_dict", "search_on", None, "🔍", "Поиск по словарю", 34, (1, 1), (37, 238), self.show_dict_search),
+            ("btn_settings", "settings", None, "⚙", "Настройки", 28, (0, 1), (37, 306), self.show_settings),
+            ("btn_help", None, self.style().standardIcon(QStyle.SP_DialogHelpButton).pixmap(28, 28),
+                               "?", "Справка по управлению", 28, (0, 1), (37, 374), self.show_help),
+        ]
 
-        self.btn_hint = SpriteActionButton("hint_on", "💡", "Подсказка хода", offset=(1, 1), parent=sidebar)
-        self.btn_hint.move(37, 170)
-        self.btn_hint.clicked.connect(self.show_move_hint)
-
-        self.btn_dict = SpriteActionButton("search_on", "🔍", "Поиск по словарю", offset=(1, 1), parent=sidebar)
-        self.btn_dict.move(37, 238)
-        self.btn_dict.clicked.connect(self.show_dict_search)
-
-        self.btn_settings = SpriteActionButton(
-            "settings",
-            "⚙",
-            "Настройки",
-            offset=(0, 1),
-            icon_size=28,
-            parent=sidebar,
-        )
-        self.btn_settings.move(37, 306)
-        self.btn_settings.clicked.connect(self.show_settings)
-
-        help_pix = self.style().standardIcon(QStyle.SP_DialogHelpButton).pixmap(28, 28)
-        self.btn_help = SpriteActionButton(
-            "",
-            "?",
-            "Справка по управлению",
-            offset=(0, 1),
-            icon_size=28,
-            custom_pixmap=help_pix,
-            parent=sidebar,
-        )
-        self.btn_help.move(37, 374)
-        self.btn_help.clicked.connect(self.show_help)
+        for attr, sprite_name, custom_pixmap, fallback, tip, icon_size, offset, pos, slot in buttons:
+            btn = SpriteActionButton(sprite_name, fallback, tip, offset=offset,
+                                     icon_size=icon_size, custom_pixmap=custom_pixmap,
+                                     parent=sidebar)
+            btn.move(*pos)
+            btn.clicked.connect(slot)
+            setattr(self, attr, btn)
 
         # Мешок со счётчиком (строго над кругом)
-        self.swap_mode = False
-        self.sort_rack_fn = sort_rack_tiles
         self.bag_badge = BagBadge(
             117,
             on_click=self.toggle_swap_mode,
@@ -188,32 +165,42 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.bot_overlay.setCursor(Qt.WaitCursor)
         self.bot_overlay.hide()
 
-        # Инициализируем игровой движок и словарь
-        self.engine = GameEngine()
-        self.bot = None
-        self.stats = GameStats()
-        self._bot_init_scheduled = False
-        self.start_new_game()
+    @staticmethod
+    def sort_rack_fn(letters_with_points):
+        def sort_key(item):
+            ch, pts = item
+            if ch == "*":
+                return (2, 0, 0, ch)
+            if ch in VOWELS:
+                return (1, 0, -pts, ch)
+            spec_order = SPECIAL_CONSONANTS.get(ch, 3)
+            return (0, spec_order, -pts, ch)
+
+        return sorted(letters_with_points, key=sort_key)
 
     def keyPressEvent(self, event):
-        #if event.key() == Qt.Key_F2:
-        #    self.show_game_stats()
-        #    event.accept()
-        #    return
-        super().keyPressEvent(event)
+        #WIN + F2 - статистика на текущий момент
+        if event.key() == Qt.Key_F2 and (event.modifiers() & Qt.MetaModifier):
+            self.show_game_stats()
+        elif event.key() == Qt.Key_F1:
+            self.show_help()
+        else:
+            super().keyPressEvent(event)
+            return
+        event.accept()
+        return
+
+    def show_help(self):
+        HelpDialog(self).exec_()
 
     def show_game_stats(self) -> None:
-        dlg = GameStatsDialog(self.stats, parent=self)
-        dlg.exec_()
+        GameStatsDialog(self.stats, parent=self).exec_()
 
     def show_settings(self):
         dlg = SettingsDialog(self.settings, self)
         if dlg.exec_():
             self.settings = dlg.result_settings
             save_settings(self.settings)
-
-    def show_help(self):
-        HelpDialog(self).exec_()
 
     def show_move_hint(self):
         if self.game_over:
@@ -374,7 +361,7 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         player_start = self.engine.bag.draw(7)
 
         self.stats.record_drawn("player", player_start)
-        self.spawn_test_tiles(sort_rack_tiles(player_start))
+        self.spawn_test_tiles(self.sort_rack_fn(player_start))
         self.bag_badge.set_count(self.engine.bag.remaining)
         self.update_action_states()
 

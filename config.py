@@ -1,7 +1,8 @@
+# -*- coding: UTF-8 -*-
 import os
 import sys
 import json
-from PyQt5.QtGui import QPixmap, QImage, QColor
+from PyQt5.QtGui import QPixmap, QImage, QColor, QPainter
 
 
 BONUS_MAP = {
@@ -27,107 +28,64 @@ def resource_path(rel_path: str) -> str:
     base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base_dir, rel_path)
 
-def cut_px(sheet: QPixmap, x: int, y: int, w: int, h: int, clear_white=True, trim=True) -> QPixmap:
-    sub = sheet.copy(x, y, w, h)
-    img = sub.toImage().convertToFormat(QImage.Format_ARGB32)
-
-    if clear_white:
-        for py in range(img.height()):
-            for px in range(img.width()):
-                c = QColor(img.pixel(px, py))
-                lum = (c.red() + c.green() + c.blue()) // 3
-                if c.red() > 220 and c.green() > 220 and c.blue() > 220:
-                    alpha = max(0, min(255, (255 - lum) * 7))
-                    img.setPixelColor(px, py, QColor(c.red(), c.green(), c.blue(), alpha))
-
-    if trim:
-        min_x, min_y = img.width(), img.height()
-        max_x, max_y = 0, 0
-        for py in range(img.height()):
-            for px in range(img.width()):
-                if QColor(img.pixel(px, py)).alpha() > 80:
-                    if px < min_x: min_x = px
-                    if py < min_y: min_y = py
-                    if px > max_x: max_x = px
-                    if py > max_y: max_y = py
-        if max_x >= min_x and max_y >= min_y:
-            img = img.copy(min_x, min_y, max_x - min_x + 1, max_y - min_y + 1)
-
-    return QPixmap.fromImage(img)
+def _load_pixmap(p_path, region = None):
+    if os.path.exists(p_path):
+        if region:
+            return QPixmap(p_path).copy(*region)
+        return QPixmap(p_path)
+    return None
 
 class SpriteAtlas:
     def __init__(self):
         self.sprites = {}
         self.board_full = None
         self.rack_vert = None
-        self.sidebar_bg = None
-        self.center_bg = None
+        self.sidebar_bg = _load_pixmap("data/bg.png", (890, 0, 134, 800))
+        self.center_bg = _load_pixmap("data/list_bg.png")
+        self.sprites["settings"] = _load_pixmap("data/settings.png")
 
         board_path = resource_path("data/board_sheet.png")
         if os.path.exists(board_path):
             b = QPixmap(board_path)
             self.board_full = b.copy(44, 44, 677, 677)
-            # Вертикальная плашка справа
-            self.rack_vert = cut_px(b, 881, 37, 94, 687, True)
+            self.rack_vert = b.copy(881, 37, 94, 687)
 
         sprites_path = resource_path("data/sprites.png")
         if os.path.exists(sprites_path):
             s = QPixmap(sprites_path)
 
-            # Текстура деревянной фишки (верхний ряд, размер плашек 110x110)
-            self.sprites["tile_wood"] = cut_px(s, 107, 0, 103, 103, False)
-            self.sprites["tile_locked"] = cut_px(s, 318, 0, 103, 103, False)
-            self.sprites["tile_used"] = cut_px(s, 529, 0, 103, 103, False)
-            self.sprites["tile_bot"] = cut_px(s, 951, 0, 103, 103, False)
-            self.sprites["tile_swap"] = cut_px(s, 740, 0, 103, 103, False)
+            rects = {
+                # Текстура деревянной фишки
+                "tile_wood": (107, 0, 103, 103),
+                "tile_locked": (318, 0, 103, 103),
+                "tile_used": (529, 0, 103, 103),
+                "tile_bot": (951, 0, 103, 103),
+                "tile_swap": (740, 0, 103, 103),
+                # Иконки (2-й ряд)
+                "hourglass": (140, 128, 60, 102),
+                "hint_on": (236, 124, 96, 106),
+                "search_on": (464, 120, 98, 104),
+                "check_dark": (764, 134, 84, 90),
+                "check_green": (868, 134, 84, 90),
+                # Круглые кнопки (справа)
+                "btn_round_pressed": (884, 222, 132, 128),
+                "btn_round": (884, 354, 132, 128),
+                # Нижний ряд: табло счёта, мешок, флаг
+                "score_vs_bot": (4, 788, 122, 114),
+                "flag_white": (892, 788, 98, 116),
+                "bag_red_open": (530, 788, 118, 110),
+                "bag_red": (408, 788, 118, 110),
+            }
 
-            # Иконки (2-й ряд)
-            self.sprites["hourglass"] = cut_px(s, 140, 128, 60, 102, False)
-            self.sprites["hint_on"] = cut_px(s, 236, 124, 96, 106, False)
-            self.sprites["search_on"] = cut_px(s, 464, 120, 98, 104, False)
-            self.sprites["check_dark"] = cut_px(s, 764, 134, 84, 90, False)
-            self.sprites["check_green"] = cut_px(s, 868, 134, 84, 90, False)
+            for name, rect in rects.items():
+                self.sprites[name] = s.copy(*rect)
 
-            # Круглые кнопки (справа)
-            self.sprites["btn_round_pressed"] = cut_px(s, 884, 222, 132, 128, False)
-            self.sprites["btn_round"] = cut_px(s, 884, 354, 132, 128, False)
-
-            # Нижний ряд: табло счёта, мешок, флаг
-            self.sprites["score_vs_bot"] = cut_px(s, 4, 788, 122, 114, False)
-            self.sprites["flag_white"] = cut_px(s, 892, 788, 98, 116, False)
-            self.sprites["bag_red_open"] = cut_px(s, 530, 788, 118, 110, False, False)
-            self.sprites["bag_red"] = cut_px(s, 408, 788, 118, 110, False, False)
-
-            bag_img = self.sprites["bag_red"].toImage().convertToFormat(QImage.Format_ARGB32)
-            for py in range(bag_img.height()):
-                for px in range(bag_img.width()):
-                    c = bag_img.pixelColor(px, py)
-                    if c.alpha() > 0:
-                        bag_img.setPixelColor(
-                            px,
-                            py,
-                            QColor(
-                                int(c.red() * 0.45),
-                                int(c.green() * 0.45),
-                                int(c.blue() * 0.45),
-                                c.alpha(),
-                            ),
-                        )
-            self.sprites["bag_grey"] = QPixmap.fromImage(bag_img)
-
-        bg_path = resource_path("data/bg.png")
-        if os.path.exists(bg_path):
-            bg_sheet = QPixmap(bg_path)
-            # Вертикальная деревянная панель с круглым гнездом внизу
-            self.sidebar_bg = bg_sheet.copy(890, 0, 134, 800)
-
-        list_bg_path = resource_path("data/list_bg.png")
-        if os.path.exists(list_bg_path):
-            self.center_bg = QPixmap(list_bg_path)
-
-        settings_path = resource_path("data/settings.png")
-        if os.path.exists(settings_path):
-            self.sprites["settings"] = QPixmap(settings_path)
+            bag_grey = self.sprites["bag_red"].copy()
+            painter = QPainter(bag_grey)
+            painter.setCompositionMode(QPainter.CompositionMode_SourceAtop)
+            painter.fillRect(bag_grey.rect(), QColor(0, 0, 0, int(255 * 0.45)))
+            painter.end()
+            self.sprites["bag_grey"] = bag_grey
 
 ATLAS = None
 

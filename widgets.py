@@ -1,3 +1,4 @@
+# -*- coding: UTF-8 -*-
 from PyQt5.QtCore import Qt, QMimeData, QRect, pyqtSignal
 from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QDrag, QPen, QPainterPath, QImage
 from PyQt5.QtWidgets import QApplication, QLabel, QPushButton, QFrame, QWidget, QGridLayout, QDialog

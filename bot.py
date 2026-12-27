@@ -1,3 +1,4 @@
+# -*- coding: UTF-8 -*-
 import gc
 import time
 from collections import Counter

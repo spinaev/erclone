@@ -1,3 +1,4 @@
+# -*- coding: UTF-8 -*-
 from collections import Counter
 from config import BONUS_MAP
 from engine import RUSSIAN_BAG

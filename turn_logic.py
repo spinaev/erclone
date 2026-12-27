@@ -1,3 +1,4 @@
+# -*- coding: UTF-8 -*-
 from collections import Counter
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import QApplication, QMessageBox
@@ -266,12 +267,13 @@ class TurnLogicMixin:
         self.spawn_test_tiles(all_letters)
         self.bag_badge.set_count(self.engine.bag.remaining)
 
-    def _get_unused_taken_star_pos(self):
-        """Возвращает координаты (r, c) забранной с поля звезды, если она всё ещё в лотке, иначе None."""
+    def _get_unused_taken_star_positions(self) -> set[tuple[int, int]]:
+        """Возвращает множество координат (r, c) забранных с поля звёзд, которые всё ещё лежат в лотке."""
+        positions = set()
         for slot in self.rack_slots:
             if slot.tile and getattr(slot.tile, "star_board_pos", None) is not None:
-                return slot.tile.star_board_pos
-        return None
+                positions.add(slot.tile.star_board_pos)
+        return positions
 
     def update_action_states(self):
         if getattr(self, "game_over", False):
@@ -294,10 +296,10 @@ class TurnLogicMixin:
             )
             return
 
-        unused_star_pos = self._get_unused_taken_star_pos()
+        unused_star_positions = self._get_unused_taken_star_positions()
         placed_widgets = [
             item for item in self.get_placed_tiles()
-            if (item[0], item[1]) != unused_star_pos
+            if (item[0], item[1]) not in unused_star_positions
         ]
         if placed_widgets:
             self.btn_turn.set_icon_sprite("check_green")
@@ -327,9 +329,11 @@ class TurnLogicMixin:
 
         confirm_move = getattr(self, "settings", {}).get("confirm_move", True)
 
-        # Если звезда (*) была забрана с поля, но так и осталась в лотке — возвращаем её на место
-        if self._get_unused_taken_star_pos() is not None:
-            self.reset_taken_stars()
+        # Если какие-то звёзды (*) были забраны с поля, но так и остались в лотке — возвращаем их на места
+        unused_stars = self._get_unused_taken_star_positions()
+        if unused_stars:
+            for star_pos in unused_stars:
+                self.reset_taken_stars(star_pos)
             self.update_action_states()
 
         placed_widgets = self.get_placed_tiles()
@@ -389,12 +393,14 @@ class TurnLogicMixin:
         self.score_board.set_scores(self.engine.player_score, self.engine.bot_score)
         self.record_history("Игрок", words_str, score=score, words=formed_words)
 
+        for cell in self.cells.values():
+            cell.was_star_cell = False
+
         for r, c, tile in placed_widgets:
             tile.locked = True
             tile.star_board_pos = None
             tile.render_tile()
             self.cells[(r, c)].locked = True
-            self.cells[(r, c)].was_star_cell = False
 
         self.refill_rack()
         self.update_action_states()

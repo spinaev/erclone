@@ -1,3 +1,4 @@
+# -*- coding: UTF-8 -*-
 from engine import RUSSIAN_BAG
 
 ALPHABET_BY_FREQ = [
