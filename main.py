@@ -6,7 +6,8 @@ import sys
 from PyQt5.QtCore import Qt, QTimer, QThread, pyqtSignal
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QFrame,
-    QLabel, QMessageBox, QStyle
+    QLabel, QMessageBox, QStyle,
+    QGraphicsScene, QGraphicsView
 )
 from collections import Counter 
 from config import init_atlas, load_settings, save_settings
@@ -27,6 +28,24 @@ from stats import GameStats, VOWELS
 from turn_logic import TurnLogicMixin
 
 SPECIAL_CONSONANTS = {"Ъ": 0, "Ь": 1, "Й": 2}
+
+class ScalableGameView(QGraphicsView):
+    def __init__(self, widget: QWidget, parent=None):
+        super().__init__(parent)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        self.setStyleSheet("background: transparent;")
+
+        self._scene = QGraphicsScene(self)
+        self.setScene(self._scene)
+        self._proxy = self._scene.addWidget(widget)
+        self._scene.setSceneRect(self._proxy.boundingRect())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fitInView(self._scene.sceneRect(), Qt.KeepAspectRatio)
 
 class BotInitWorker(QThread):
     """Фоновый поток для сборки GADDAG-структуры EruditBot без заморозки UI."""
@@ -72,7 +91,15 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
 
         central = QWidget()
         self.setCentralWidget(central)
-        main_layout = QHBoxLayout(central)
+
+        # Внешний layout удерживает игру строго по центру при изменении размера окна
+        outer_layout = QHBoxLayout(central)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setAlignment(Qt.AlignCenter)
+
+        # Контейнер игрового окна с нативными размерами спрайтов
+        game_container = QWidget()
+        main_layout = QHBoxLayout(game_container)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
@@ -158,6 +185,8 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
 
         main_layout.addSpacing(-24)
         main_layout.addWidget(sidebar)
+
+        outer_layout.addWidget(game_container)
 
         # Полупрозрачный оверлей на время хода бота
         self.bot_overlay = QWidget(self)
