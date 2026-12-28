@@ -107,6 +107,26 @@ def get_settings_path() -> str:
     os.makedirs(cfg_dir, exist_ok=True)
     return os.path.join(cfg_dir, "settings.json")
 
+DEFAULT_SETTINGS = {
+    "confirm_move": True,
+    "humiliation_mode": False,
+}
+
+def _sanitize_geometry(raw) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        x = int(raw["x"])
+        y = int(raw["y"])
+        w = int(raw["w"])
+        h = int(raw["h"])
+        maximized = bool(raw.get("maximized", False))
+        if w < 620 or h < 460:
+            return None
+        return {"x": x, "y": y, "w": w, "h": h, "maximized": maximized}
+    except (KeyError, TypeError, ValueError):
+        return None
+
 def load_settings() -> dict:
     data = dict(DEFAULT_SETTINGS)
     path = get_settings_path()
@@ -116,6 +136,9 @@ def load_settings() -> dict:
                 loaded = json.load(f)
             if isinstance(loaded, dict):
                 data.update({k: bool(loaded[k]) for k in DEFAULT_SETTINGS if k in loaded})
+                geom = _sanitize_geometry(loaded.get("window_geometry"))
+                if geom is not None:
+                    data["window_geometry"] = geom
         except Exception:
             pass
     return data
@@ -123,6 +146,9 @@ def load_settings() -> dict:
 def save_settings(settings: dict) -> None:
     data = dict(DEFAULT_SETTINGS)
     data.update({k: bool(settings[k]) for k in DEFAULT_SETTINGS if k in settings})
+    geom = _sanitize_geometry(settings.get("window_geometry"))
+    if geom is not None:
+        data["window_geometry"] = geom
     path = get_settings_path()
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)

@@ -4,10 +4,11 @@
 import os
 import sys
 from PyQt5.QtCore import Qt, QTimer, QThread, pyqtSignal
+from PyQt5.QtGui import QPainter, QTransform
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QFrame,
     QLabel, QMessageBox, QStyle,
-    QGraphicsScene, QGraphicsView
+    QGraphicsView, QGraphicsScene
 )
 from collections import Counter 
 from config import init_atlas, load_settings, save_settings
@@ -32,20 +33,95 @@ SPECIAL_CONSONANTS = {"Ъ": 0, "Ь": 1, "Й": 2}
 class ScalableGameView(QGraphicsView):
     def __init__(self, widget: QWidget, parent=None):
         super().__init__(parent)
+        self._container = widget
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
         self.setFrameShape(QFrame.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        self.setStyleSheet("background: transparent;")
+        self.setContentsMargins(0, 0, 0, 0)
+        self.setStyleSheet("QGraphicsView { background: #143638; border: none; padding: 0px; }")
 
         self._scene = QGraphicsScene(self)
         self.setScene(self._scene)
         self._proxy = self._scene.addWidget(widget)
         self._scene.setSceneRect(self._proxy.boundingRect())
 
+    def _update_scale(self):
+        rect = self._scene.sceneRect()
+        if rect.isEmpty():
+            return
+        vw = self.viewport().width()
+        vh = self.viewport().height()
+        scale = min(vw / rect.width(), vh / rect.height())
+        self.setTransform(QTransform.fromScale(scale, scale))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._update_scale()
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.fitInView(self._scene.sceneRect(), Qt.KeepAspectRatio)
+        self._update_scale()
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        if event.button() == Qt.RightButton and not event.isAccepted():
+            win = self.window()
+            if hasattr(win, "handle_right_click"):
+                win.handle_right_click()
+                event.accept()
+
+    def _find_drop_target(self, view_pos):
+        scene_pt = self.mapToScene(view_pos).toPoint()
+        w = self._container.childAt(scene_pt)
+        while w is not None:
+            if hasattr(w, "row") and hasattr(w, "col"):
+                can_drop = (w.tile is None) or (not w.locked) or w.tile.is_blank
+                return ("board", (w.row, w.col)) if can_drop else None
+            if hasattr(w, "index") and hasattr(w, "on_drop_callback"):
+                return ("rack", w.index)
+            if isinstance(w, CenterAreaWidget):
+                return ("rack_auto", None)
+            w = w.parentWidget()
+        return None
+
+    def dragLeaveEvent(self, event):
+        event.accept()
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasText():
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event):
+        if not event.mimeData().hasText():
+            return
+        target = self._find_drop_target(event.pos())
+        if target is None:
+            event.ignore()
+            return
+        if target[0] == "rack_auto":
+            parts = event.mimeData().text().split("|")
+            if len(parts) < 3 or parts[2] != "board":
+                event.ignore()
+                return
+        event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        if not event.mimeData().hasText():
+            return
+        target = self._find_drop_target(event.pos())
+        if target is None:
+            return
+        if target[0] == "rack_auto":
+            parts = event.mimeData().text().split("|")
+            if len(parts) < 3 or parts[2] != "board":
+                return
+        win = self.window()
+        if hasattr(win, "handle_tile_move"):
+            win.handle_tile_move(event.mimeData().text(), target)
+            event.acceptProposedAction()
 
 class BotInitWorker(QThread):
     """Фоновый поток для сборки GADDAG-структуры EruditBot без заморозки UI."""
@@ -68,11 +144,42 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.bot = None
         self._bot_init_scheduled = False
 
+        self.setMinimumSize(620, 460)
         self.make_ui()
+        self._restore_window_geometry()
 
         self.engine = GameEngine()
         self.stats = GameStats()
         self.start_new_game()
+
+    def _restore_window_geometry(self):
+        geom = self.settings.get("window_geometry")
+        if not isinstance(geom, dict):
+            self.resize(992, 736)
+            return
+
+        w = max(self.minimumWidth(), geom["w"])
+        h = max(self.minimumHeight(), geom["h"])
+        x, y = geom["x"], geom["y"]
+
+        # Проверяем, что окно попадает в пределы доступных экранов
+        desktop = QApplication.desktop()
+        screen_rect = desktop.availableGeometry(desktop.screenNumber(self.pos()))
+        for i in range(desktop.screenCount()):
+            avail = desktop.availableGeometry(i)
+            if avail.intersects(self.frameGeometry().translated(x - self.x(), y - self.y())):
+                screen_rect = avail
+                break
+
+        w = min(w, screen_rect.width())
+        h = min(h, screen_rect.height())
+        x = max(screen_rect.left(), min(x, screen_rect.right() - w))
+        y = max(screen_rect.top(), min(y, screen_rect.bottom() - h))
+
+        self.move(x, y)
+        self.resize(w, h)
+        if geom.get("maximized"):
+            self.showMaximized()
 
     def make_ui(self):
         self.setStyleSheet("""
@@ -88,14 +195,6 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
                 padding: 4px 8px;
             }
         """)
-
-        central = QWidget()
-        self.setCentralWidget(central)
-
-        # Внешний layout удерживает игру строго по центру при изменении размера окна
-        outer_layout = QHBoxLayout(central)
-        outer_layout.setContentsMargins(0, 0, 0, 0)
-        outer_layout.setAlignment(Qt.AlignCenter)
 
         # Контейнер игрового окна с нативными размерами спрайтов
         game_container = QWidget()
@@ -186,7 +285,9 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         main_layout.addSpacing(-24)
         main_layout.addWidget(sidebar)
 
-        outer_layout.addWidget(game_container)
+        game_container.setFixedSize(992, 736)
+        self.game_view = ScalableGameView(game_container)
+        self.setCentralWidget(self.game_view)
 
         # Полупрозрачный оверлей на время хода бота
         self.bot_overlay = QWidget(self)
@@ -207,17 +308,36 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
 
         return sorted(letters_with_points, key=sort_key)
 
+    def _step_window_scale(self, factor: float):
+        if self.isMaximized() or self.isFullScreen():
+            self.showNormal()
+        new_w = max(self.minimumWidth(), round(self.width() * factor))
+        new_h = max(self.minimumHeight(), round(self.height() * factor))
+        avail = QApplication.desktop().availableGeometry(self)
+        new_w = min(new_w, avail.width())
+        new_h = min(new_h, avail.height())
+        self.resize(new_w, new_h)
+
     def keyPressEvent(self, event):
-        #WIN + F2 - статистика на текущий момент
-        if event.key() == Qt.Key_F2 and (event.modifiers() & Qt.MetaModifier):
+        mods = event.modifiers()
+        if event.key() == Qt.Key_F2 and (mods & Qt.MetaModifier):
             self.show_game_stats()
         elif event.key() == Qt.Key_F1:
             self.show_help()
+        elif (mods & Qt.ControlModifier) and event.key() in (Qt.Key_Plus, Qt.Key_Equal):
+            self._step_window_scale(1.1)
+        elif (mods & Qt.ControlModifier) and event.key() == Qt.Key_Minus:
+            self._step_window_scale(1 / 1.1)
+        elif (mods & Qt.ControlModifier) and event.key() == Qt.Key_0:
+            if self.isMaximized() or self.isFullScreen():
+                self.showNormal()
+            self.resize(992, 736)
+        elif (mods & Qt.ControlModifier) and event.key() == Qt.Key_Q:
+            self.close()
         else:
             super().keyPressEvent(event)
             return
         event.accept()
-        return
 
     def show_help(self):
         HelpDialog(self).exec_()
@@ -228,7 +348,7 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
     def show_settings(self):
         dlg = SettingsDialog(self.settings, self)
         if dlg.exec_():
-            self.settings = dlg.result_settings
+            self.settings.update(dlg.result_settings)
             save_settings(self.settings)
 
     def show_move_hint(self):
@@ -305,6 +425,26 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.bot = bot
 
     def closeEvent(self, event):
+        has_active_game = (
+            not getattr(self, "game_over", True)
+            and any(entry.get("turn") != "" for entry in getattr(self, "move_history", []))
+        )
+        if has_active_game:
+            if not ask_confirm(self, "Выход из игры", "Партия ещё не завершена. Действительно выйти из игры?"):
+                event.ignore()
+                return
+
+        x, y, w, h = getattr(
+            self, "_last_normal_geom", (self.x(), self.y(), self.width(), self.height())
+        )
+        self.settings["window_geometry"] = {
+            "x": x,
+            "y": y,
+            "w": w,
+            "h": h,
+            "maximized": self.isMaximized(),
+        }
+        save_settings(self.settings)
         if hasattr(self, "_bot_worker") and self._bot_worker.isRunning():
             self._bot_worker.wait(2000)
         super().closeEvent(event)
@@ -413,6 +553,18 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
             else:
                 self.recall_tiles()
         super().mousePressEvent(event)
+
+    def _record_normal_geometry(self):
+        if not self.isMaximized() and not self.isFullScreen() and self.isVisible():
+            self._last_normal_geom = (self.x(), self.y(), self.width(), self.height())
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        self._record_normal_geometry()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._record_normal_geometry()
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)

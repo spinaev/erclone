@@ -152,8 +152,24 @@ class TileWidget(QLabel):
         mime = QMimeData()
         mime.setText(f"{self.letter}|{self.points}|{self.source_type}|{self.source_pos}")
         drag.setMimeData(mime)
-        drag.setPixmap(self.pixmap())
-        drag.setHotSpot(event.pos())
+
+        pix = self.pixmap()
+        hot_spot = event.pos()
+        win = self.window()
+        proxy = win.graphicsProxyWidget() if win else None
+        if proxy and proxy.scene() and proxy.scene().views():
+            scale = proxy.scene().views()[0].transform().m11()
+            if abs(scale - 1.0) > 0.01:
+                pix = pix.scaled(
+                    round(pix.width() * scale),
+                    round(pix.height() * scale),
+                    Qt.KeepAspectRatio,
+                    Qt.SmoothTransformation,
+                )
+                hot_spot = event.pos() * scale
+
+        drag.setPixmap(pix)
+        drag.setHotSpot(hot_spot)
 
         self.hide()
         res = drag.exec_(Qt.MoveAction)
