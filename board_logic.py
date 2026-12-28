@@ -191,6 +191,7 @@ class BoardLogicMixin:
             items,
             is_user_word_fn=self.engine.is_valid_word,
             on_remove_word_fn=self._remove_word_from_user_dict,
+            is_base_word_fn=self.engine.is_in_base_dict,
             parent=self,
         )
         dlg.exec_()

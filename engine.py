@@ -69,7 +69,7 @@ def _read_user_word_list(file_path: str) -> list[str]:
     return words
 
 
-def load_dictionary(dict_path: str | None = None, max_age_sec: int = 86400) -> list:
+def load_dictionary(dict_path: str | None = None, max_age_sec: int = 86400, return_base: bool = False):
     """Готовит словарь в ~/.local/share/erclone/ru_words.txt (копируя из data/ при отсутствии),
     обновляет при устаревании и применяет личные inc.txt / exc.txt.
     """
@@ -104,8 +104,10 @@ def load_dictionary(dict_path: str | None = None, max_age_sec: int = 86400) -> l
     inc_words = _read_user_word_list(os.path.join(user_dir, "inc.txt"))
     exc_words = set(_read_user_word_list(os.path.join(user_dir, "exc.txt")))
 
-    # Сохраняем порядок базового словаря, добавляем inc.txt (если не в exc.txt) и вычитаем exc.txt
     merged = list(dict.fromkeys(w for w in (raw_words + inc_words) if w not in exc_words))
+    if return_base:
+        base_set = {w.strip().lower().replace("ё", "е") for w in raw_words if w.strip()}
+        return merged, base_set
     return merged
 
 class TileBag:
@@ -137,7 +139,7 @@ class TileBag:
 class GameEngine:
     """Логика проверки ходов, слов и подсчёта очков."""
     def __init__(self, dict_path: str | None = None):
-        self.word_list = load_dictionary(dict_path)
+        self.word_list, self.base_words = load_dictionary(dict_path, return_base=True)
         self.words = set(self.word_list)
         self.bag = TileBag()
         # Состояние доски: (r, c) -> (letter, points)
@@ -147,11 +149,11 @@ class GameEngine:
         self.bot_score = 0
         self.bot_rack = []
 
-    def is_user_added_word(self, word: str) -> bool:
-        """Проверяет, есть ли слово в личном файле inc.txt."""
+
+    def is_in_base_dict(self, word: str) -> bool:
+        """Проверяет наличие слова в базовом словаре (без учёта inc.txt и exc.txt)."""
         w = word.strip().lower().replace("ё", "е")
-        inc_path = os.path.join(get_user_dict_dir(), "inc.txt")
-        return w in set(_read_user_word_list(inc_path))
+        return w in self.base_words
 
     def add_user_word(self, word: str):
         """Добавляет слово в inc.txt (убирая из exc.txt при наличии) и в активный словарь."""

@@ -814,6 +814,7 @@ class MoveHistoryDialog(StyledDialog):
             items,
             is_user_word_fn=is_in_dict_fn,
             on_remove_word_fn=rm_user_fn,
+            is_base_word_fn=parent.engine.is_in_base_dict,
             parent=self,
         ).exec_()
 
@@ -834,6 +835,7 @@ class WordDescriptionsDialog(StyledDialog):
         items: list[tuple[str, str, bool]],
         is_user_word_fn=None,
         on_remove_word_fn=None,
+        is_base_word_fn=None,
         parent=None,
     ):
         super().__init__(
@@ -864,9 +866,13 @@ class WordDescriptionsDialog(StyledDialog):
             safe_word = html.escape(word.upper())
             safe_desc = html.escape(desc).replace("\n", "<br>")
 
+            not_in_dict_html = ""
+            if is_base_word_fn is not None and not is_base_word_fn(word):
+                not_in_dict_html = ' <span style="color: #b71c1c; font-weight: bold;">(нет в словаре Эрудит)</span>'
+
             content_lbl = QLabel(
                 f'<div style="line-height: 125%;">'
-                f'<span style="color: #2e7d32; font-weight: bold;">{safe_word}</span><br>'
+                f'<span style="color: #2e7d32; font-weight: bold;">{safe_word}</span>{not_in_dict_html}<br>'
                 f'<span style="color: {text_color};">{safe_desc}</span>'
                 f'</div>'
             )
@@ -1335,6 +1341,7 @@ class DictSearchDialog(StyledDialog):
             [(word, desc, is_error)],
             is_user_word_fn=is_in_dict_fn,
             on_remove_word_fn=rm_user_fn,
+            is_base_word_fn=parent.engine.is_in_base_dict,
             parent=self,
         ).exec_()
 
@@ -1553,6 +1560,7 @@ class HintDialog(StyledDialog):
             [(word, desc, is_error)],
             is_user_word_fn=is_in_dict_fn,
             on_remove_word_fn=rm_user_fn,
+            is_base_word_fn=parent.engine.is_in_base_dict,
             parent=self,
         ).exec_()
 
@@ -1584,10 +1592,12 @@ class HelpDialog(StyledDialog):
         (
             "Горячие клавиши и масштаб",
             [
-                "<b>Ctrl + «+» / Ctrl + «-»:</b> увеличить или уменьшить масштаб окна игры (также можно менять размер окна мышью за края).",
-                "<b>Ctrl + 0:</b> вернуть исходный размер окна (100%).",
                 "<b>F1:</b> открыть эту справку.",
                 "<b>Win + F2:</b> открыть статистику текущей партии и общую статистику.",
+                "<b>Ctrl + S:</b> сохранить состояние.",
+                "<b>Ctrl + L:</b> загрузить состояние.",
+                "<b>Ctrl + «+» / Ctrl + «-»:</b> увеличить или уменьшить масштаб окна игры (также можно менять размер окна мышью за края).",
+                "<b>Ctrl + 0:</b> вернуть исходный размер окна (100%).",
                 "<b>Ctrl + Q:</b> выход из игры.",
             ],
         ),

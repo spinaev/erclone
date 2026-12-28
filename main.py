@@ -25,6 +25,7 @@ from dialogs import (
     SettingsDialog
 )
 from engine import GameEngine, RUSSIAN_BAG
+from save_state import save_game_dialog, load_game_dialog
 from stats import GameStats, VOWELS
 from turn_logic import TurnLogicMixin
 
@@ -324,6 +325,10 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
             self.show_game_stats()
         elif event.key() == Qt.Key_F1:
             self.show_help()
+        elif (mods & Qt.ControlModifier) and event.key() == Qt.Key_S:
+            save_game_dialog(self)
+        elif (mods & Qt.ControlModifier) and event.key() == Qt.Key_L:
+            load_game_dialog(self)
         elif (mods & Qt.ControlModifier) and event.key() in (Qt.Key_Plus, Qt.Key_Equal):
             self._step_window_scale(1.1)
         elif (mods & Qt.ControlModifier) and event.key() == Qt.Key_Minus:
