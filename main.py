@@ -390,6 +390,10 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
                 is_blank = cell_tile.is_blank if cell_tile is not None else (pts == 0)
                 existing_tiles[(r, c)] = (ltr, pts, is_blank)
 
+        for (r, c), (orig_ltr, _) in restored_stars.items():
+            if (r, c) not in existing_tiles:
+                existing_tiles[(r, c)] = (orig_ltr, 0, True)
+
         HintDialog(
             existing_tiles=existing_tiles,
             hint_placed=placed,

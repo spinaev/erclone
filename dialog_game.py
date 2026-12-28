@@ -681,11 +681,12 @@ class HintDialog(StyledDialog):
         super().__init__(
             window_title="Подсказка хода",
             header_title="ПОДСКАЗКА ЛУЧШЕГО ХОДА",
-            fixed_size=(510, 625),
+            fixed_size=None,
             margins=(20, 16, 20, 16),
             spacing=10,
             parent=parent,
         )
+        self.setFixedWidth(510)
         self.desc_loader = desc_loader
         star_coords = star_coords or []
 

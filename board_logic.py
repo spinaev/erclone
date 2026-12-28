@@ -31,7 +31,8 @@ class BoardLogicMixin:
                 continue
             star_pos = getattr(t, "star_board_pos", None)
             if star_pos is not None:
-                restored_stars[star_pos] = (t.letter, 0)
+                orig_ltr = getattr(t, "star_orig_letter", None) or t.letter
+                restored_stars[star_pos] = (orig_ltr, 0)
             else:
                 player_rack.append(_tile_to_item(t))
 
@@ -42,7 +43,8 @@ class BoardLogicMixin:
                 continue
             star_pos = getattr(t, "star_board_pos", None)
             if star_pos is not None:
-                restored_stars[star_pos] = (t.letter, 0)
+                orig_ltr = getattr(t, "star_orig_letter", None) or t.letter
+                restored_stars[star_pos] = (orig_ltr, 0)
             else:
                 player_rack.append(_tile_to_item(t))
 
