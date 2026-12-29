@@ -1,39 +1,78 @@
 # -*- coding: UTF-8 -*-
 from collections import Counter
-from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtCore import Qt, QTimer, QThread, pyqtSignal
 from PyQt5.QtWidgets import QApplication, QMessageBox
 from dialogs import (
     ask_confirm,
     ask_game_over,
     show_message,
     HintDialog,
-    show_humiliation_dialog
+    show_humiliation_dialog,
+    show_toast
 )
 from widgets import TileWidget
+
+class BotMoveWorker(QThread):
+    """Фоновый поток для поиска хода бота без блокировки GUI."""
+    finished_move = pyqtSignal(object)
+
+    def __init__(self, find_fn, parent=None):
+        super().__init__(parent)
+        self._find_fn = find_fn
+
+    def run(self):
+        try:
+            res = self._find_fn()
+        except Exception:
+            res = None
+        self.finished_move.emit(res)
 
 class TurnLogicMixin:
     """Миксин с логикой ходов игрока/бота, добора фишек и обмена букв через мешок."""
 
-    def _check_humiliation_move(self, actual_score: int):
-        """Проверяет лучший ход из исходных фишек игрока и показывает диалог, если можно было набрать больше."""
+    @staticmethod
+    def _select_bot_swap_indices(bot_rack: list[tuple[str, int]]) -> list[int]:
+        """Выбирает индексы фишек для стратегического обмена при наличии Ъ (не трогая * и базовый баланс)."""
+        vowels = set("АЕЁИОУЫЭЮЯ")
+        seen_letters = Counter()
+        swap_indices = []
+        keep_indices = []
+
+        for idx, (ch, _) in enumerate(bot_rack):
+            if ch == "Ъ":
+                swap_indices.append(idx)
+            elif ch == "*":
+                keep_indices.append(idx)
+            else:
+                seen_letters[ch] += 1
+                # Дубликаты согласных или лишние редкие согласные (Й, Ы, Ь) отправляем в обмен вместе с Ъ
+                if seen_letters[ch] > 1 and ch not in vowels:
+                    swap_indices.append(idx)
+                elif ch in ("Й", "Ь", "Ы") and seen_letters[ch] >= 1:
+                    swap_indices.append(idx)
+                else:
+                    keep_indices.append(idx)
+
+        # Оставляем на руке хотя бы 2–3 играбельные буквы (например, гласную + согласную), чтобы не набрать мусор вслепую
+        while len(keep_indices) > 3:
+            # Сбрасываем наименее гибкие из оставшихся (согласные, кроме С, Н, Т, Р, К, Л)
+            flex = set("АЕИОУСНТРКЛ")
+            drop_pos = next((i for i, r_idx in enumerate(keep_indices) if bot_rack[r_idx][0] not in flex), None)
+            if drop_pos is None:
+                break
+            swap_indices.append(keep_indices.pop(drop_pos))
+
+        return sorted(swap_indices)
+
+    def _check_humiliation_move(self, actual_score: int, on_done=None):
+        """Асинхронно проверяет лучший ход из исходных фишек игрока и вызывает on_done по завершении."""
         player_rack, restored_stars = self._collect_player_turn_rack("_check_humiliation_move")
-
         if not player_rack:
+            if on_done:
+                on_done()
             return
 
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            res = self._find_move_with_stars(player_rack, restored_stars=restored_stars)
-        finally:
-            QApplication.restoreOverrideCursor()
-
-        if res is None:
-            return
-
-        best_placed, best_score, best_words, _, star_coords = res
-        if best_score <= actual_score:
-            return
-
+        # Заранее снимаем слепок доски для HintDialog в основном потоке
         existing_tiles = {}
         for (r, c), (ltr, pts) in self.engine.board.items():
             if (r, c) in restored_stars:
@@ -43,18 +82,42 @@ class TurnLogicMixin:
                 is_blank = cell_tile.is_blank if cell_tile is not None else (pts == 0)
                 existing_tiles[(r, c)] = (ltr, pts, is_blank)
 
-        def _open_hint():
-            HintDialog(
-                existing_tiles=existing_tiles,
-                hint_placed=best_placed,
-                score=best_score,
-                words=best_words,
-                star_coords=star_coords,
-                desc_loader=self._get_word_description_cached,
-                parent=self,
-            ).exec_()
+        self.set_bot_thinking(True, "Анализ хода")
 
-        show_humiliation_dialog(self, actual_score, best_score, _open_hint)
+        def _search():
+            return self._find_move_with_stars(player_rack, restored_stars=restored_stars)
+
+        worker = BotMoveWorker(_search, parent=self)
+        self._bot_worker = worker
+
+        def _on_ready(res):
+            self._bot_worker = None
+            self.set_bot_thinking(False)
+            if getattr(self, "game_over", False):
+                return
+
+            if res is not None:
+                best_placed, best_score, best_words, _, star_coords = res
+                if best_score > actual_score:
+                    def _open_hint():
+                        HintDialog(
+                            existing_tiles=existing_tiles,
+                            hint_placed=best_placed,
+                            score=best_score,
+                            words=best_words,
+                            star_coords=star_coords,
+                            desc_loader=self._get_word_description_cached,
+                            parent=self,
+                        ).exec_()
+
+                    show_humiliation_dialog(self, actual_score, best_score, _open_hint)
+
+            if on_done:
+                on_done()
+
+        worker.finished_move.connect(_on_ready)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
     def _get_player_rack_letters(self) -> list[str]:
         letters = []
@@ -151,12 +214,28 @@ class TurnLogicMixin:
             "words": list(words) if words else [],
         })
 
-    def set_bot_thinking(self, thinking: bool):
+    def _update_bot_thinking_anim(self):
+        if not getattr(self, "bot_overlay", None) or not self.bot_overlay.isVisible():
+            return
+        self._thinking_dots = (getattr(self, "_thinking_dots", 0) + 1) % 4
+        dots = "." * self._thinking_dots
+        pad = " " * (3 - self._thinking_dots)
+        text = f"Робот думает{dots}{pad}"
+
+        if hasattr(self.bot_overlay, "setText"):
+            self.bot_overlay.setText(text)
+        else:
+            lbl = self.bot_overlay.findChild(QLabel)
+            if lbl is not None:
+                lbl.setText(text)
+
+    def set_bot_thinking(self, thinking: bool, text: str = "Робот думает"):
         if thinking:
+            if hasattr(self.bot_overlay, "set_text"):
+                self.bot_overlay.set_text(text)
             self.bot_overlay.setGeometry(self.rect())
             self.bot_overlay.raise_()
             self.bot_overlay.show()
-            QApplication.processEvents()
         else:
             self.bot_overlay.hide()
 
@@ -219,37 +298,47 @@ class TurnLogicMixin:
             self.update_action_states()
             return
 
-        if getattr(self, "settings", {}).get("humiliation_mode", False) and getattr(self, "bot", None) is not None:
-            self._check_humiliation_move(0)
+        # То, что должно произойти ПОСЛЕ проверки режима унижения:
+        def _finish_player_swap():
+            self._hint_used_this_turn = False
+            to_swap = []
+            kept = []
+            for slot in self.rack_slots:
+                if slot.tile is not None:
+                    t = slot.tile
+                    item = ("*", 0) if t.is_blank else (t.letter, t.points)
+                    if t.selected_for_swap:
+                        to_swap.append(item)
+                    else:
+                        kept.append(item)
+                    slot.tile = None
+                    t.deleteLater()
 
-        to_swap = []
-        kept = []
-        for slot in self.rack_slots:
-            if slot.tile is not None:
-                t = slot.tile
-                item = ("*", 0) if t.is_blank else (t.letter, t.points)
-                if t.selected_for_swap:
-                    to_swap.append(item)
-                else:
-                    kept.append(item)
-                slot.tile = None
-                t.deleteLater()
+            new_tiles = self.engine.bag.swap(to_swap)
+            self.stats.record_swap("player")
+            self.stats.record_drawn("player", new_tiles)
+            self.exit_swap_mode()
+            self.spawn_test_tiles(self.sort_rack_fn(kept + new_tiles))
+            self.bag_badge.set_count(self.engine.bag.remaining)
+            self.update_action_states()
 
-        new_tiles = self.engine.bag.swap(to_swap)
-        self.stats.record_swap("player")
-        self.stats.record_drawn("player", new_tiles)
-        self.exit_swap_mode()
-        self.spawn_test_tiles(self.sort_rack_fn(kept + new_tiles))
-        self.bag_badge.set_count(self.engine.bag.remaining)
-        self.update_action_states()
+            self.record_history("Игрок", f"Обмен букв ({len(to_swap)} шт.)", score=None)
+            self.highlight_bot_move([])
+            if self._register_non_word_turn():
+                return
 
-        self.record_history("Игрок", f"Обмен букв ({len(to_swap)} шт.)", score=None)
-        self.highlight_bot_move([])
-        if self._register_non_word_turn():
-            return
+            self.set_bot_thinking(True)
+            QTimer.singleShot(150, self.make_bot_turn)
 
-        self.set_bot_thinking(True)
-        QTimer.singleShot(150, self.make_bot_turn)
+        humiliation_on = (
+            getattr(self, "settings", {}).get("humiliation_mode", False)
+            and getattr(self, "bot", None) is not None
+            and not getattr(self, "_hint_used_this_turn", False)
+        )
+        if humiliation_on:
+            self._check_humiliation_move(0, on_done=_finish_player_swap)
+        else:
+            _finish_player_swap()
 
     def refill_rack(self):
         """Добирает фишки из мешка и сортирует весь лоток."""
@@ -338,6 +427,7 @@ class TurnLogicMixin:
         humiliation_on = (
             getattr(self, "settings", {}).get("humiliation_mode", False)
             and getattr(self, "bot", None) is not None
+            and not getattr(self, "_hint_used_this_turn", False)
         )
 
         # Если какие-то звёзды (*) были забраны с поля, но так и остались в лотке — возвращаем их на места
@@ -350,14 +440,20 @@ class TurnLogicMixin:
         placed_widgets = self.get_placed_tiles()
         if not placed_widgets:
             if not confirm_move or ask_confirm(self, "Пропуск хода", "Действительно хотите пропустить ход?"):
+                # То, что должно произойти ПОСЛЕ проверки режима унижения при пропуске хода:
+                def _finish_player_pass():
+                    self._hint_used_this_turn = False
+                    self.record_history("Игрок", "Пропуск хода", score=None)
+                    self.highlight_bot_move([])
+                    if self._register_non_word_turn():
+                        return
+                    self.set_bot_thinking(True)
+                    QTimer.singleShot(150, self.make_bot_turn)
+
                 if humiliation_on:
-                    self._check_humiliation_move(0)
-                self.record_history("Игрок", "Пропуск хода", score=None)
-                self.highlight_bot_move([])
-                if self._register_non_word_turn():
-                    return
-                self.set_bot_thinking(True)
-                QTimer.singleShot(150, self.make_bot_turn)
+                    self._check_humiliation_move(0, on_done=_finish_player_pass)
+                else:
+                    _finish_player_pass()
             return
 
         placed_data = [(r, c, tile.letter, tile.points) for r, c, tile in placed_widgets]
@@ -395,44 +491,98 @@ class TurnLogicMixin:
             if not ask_confirm(self, "Подтверждение хода", f"Сделать ход: {words_str} (+{score})?"):
                 return
 
+        # То, что должно произойти ПОСЛЕ проверки режима унижения при обычном ходе:
+        def _finish_player_move():
+            self._hint_used_this_turn = False
+            self.highlight_bot_move([])
+            self.engine.apply_move(placed_data, score, formed_words, is_bot=False)
+            stars_used = sum(1 for _, _, tile in placed_widgets if tile.is_blank)
+            if stars_used:
+                self.stats.record_star_placed("player", stars_used)
+            self.score_board.set_scores(self.engine.player_score, self.engine.bot_score)
+            self.record_history("Игрок", words_str, score=score, words=formed_words)
+
+            for cell in self.cells.values():
+                cell.was_star_cell = False
+
+            for r, c, tile in placed_widgets:
+                tile.locked = True
+                tile.star_board_pos = None
+                tile.render_tile()
+                self.cells[(r, c)].locked = True
+
+            self.refill_rack()
+            self.update_action_states()
+            self.consecutive_passes = 0
+            if self.engine.bag.remaining == 0 and self._player_rack_empty():
+                self.final_turn_pending = True
+
+            self.set_bot_thinking(True)
+            QTimer.singleShot(150, self.make_bot_turn)
+
         if humiliation_on:
-            self._check_humiliation_move(score)
-
-        self.highlight_bot_move([])
-        self.engine.apply_move(placed_data, score, formed_words, is_bot=False)
-        stars_used = sum(1 for _, _, tile in placed_widgets if tile.is_blank)
-        if stars_used:
-            self.stats.record_star_placed("player", stars_used)
-        self.score_board.set_scores(self.engine.player_score, self.engine.bot_score)
-        self.record_history("Игрок", words_str, score=score, words=formed_words)
-
-        for cell in self.cells.values():
-            cell.was_star_cell = False
-
-        for r, c, tile in placed_widgets:
-            tile.locked = True
-            tile.star_board_pos = None
-            tile.render_tile()
-            self.cells[(r, c)].locked = True
-
-        self.refill_rack()
-        self.update_action_states()
-        self.consecutive_passes = 0
-        if self.engine.bag.remaining == 0 and self._player_rack_empty():
-            self.final_turn_pending = True
-
-        self.set_bot_thinking(True)
-        QTimer.singleShot(150, self.make_bot_turn)
+            self._check_humiliation_move(score, on_done=_finish_player_move)
+        else:
+            _finish_player_move()
 
     def make_bot_turn(self):
         if self.bot is None:
             QTimer.singleShot(100, self.make_bot_turn)
             return
 
-        try:
-            self.stats.record_turn_start_hand("bot", [ch for ch, _ in self.engine.bot_rack])
+        if getattr(self, "_bot_worker", None) is not None and self._bot_worker.isRunning():
+            return
 
-            result = self._find_bot_move_with_stars()
+        self.stats.record_turn_start_hand("bot", [ch for ch, _ in self.engine.bot_rack])
+        self.set_bot_thinking(True)
+
+        self._bot_worker = BotMoveWorker(self._find_bot_move_with_stars, parent=self)
+        self._bot_worker.finished_move.connect(self._on_bot_move_ready)
+        self._bot_worker.finished.connect(self._bot_worker.deleteLater)
+        self._bot_worker.start()
+
+    def _on_bot_move_ready(self, result):
+        self._bot_worker = None
+        if getattr(self, "game_over", False):
+            self.set_bot_thinking(False)
+            return
+
+        try:
+            # --- Блок стратегического обмена при наличии Ъ ---
+            has_hard_in_rack = any(ch == "Ъ" for ch, _ in self.engine.bot_rack)
+            used_hard_in_move = (
+                result is not None
+                and any(self.engine.bot_rack[idx][0] == "Ъ" for idx in result[3])
+            )
+            max_passes = getattr(self, "max_consecutive_passes", 2)
+            cur_passes = getattr(self, "consecutive_passes", 0)
+            can_safely_swap = (
+                self.engine.bag.remaining >= 7
+                and not getattr(self, "final_turn_pending", False)
+                and cur_passes < max_passes - 1
+            )
+
+            if has_hard_in_rack and not used_hard_in_move and can_safely_swap:
+                if result is None or result[1] < 10:
+                    swap_indices = self._select_bot_swap_indices(self.engine.bot_rack)
+                    if swap_indices:
+                        to_swap = [self.engine.bot_rack[i] for i in swap_indices]
+                        for i in sorted(swap_indices, reverse=True):
+                            self.engine.bot_rack.pop(i)
+                        drawn = self.engine.bag.swap(to_swap)
+                        self.engine.bot_rack.extend(drawn)
+
+                        self.stats.record_swap("bot")
+                        self.stats.record_drawn("bot", drawn)
+                        self.bag_badge.set_count(self.engine.bag.remaining)
+                        self.highlight_bot_move([])
+                        self.set_bot_thinking(False)
+                        self.record_history("Бот", f"Обмен букв ({len(to_swap)} шт.)", score=None)
+                        if self._register_non_word_turn():
+                            return
+                        show_toast(self, f"Робот поменял {len(to_swap)} неудобных букв.")
+                        return
+
             if result is None:
                 self.highlight_bot_move([])
                 self.set_bot_thinking(False)
@@ -451,12 +601,12 @@ class TurnLogicMixin:
                     self.record_history("Бот", f"Обмен букв ({swap_cnt} шт.)", score=None)
                     if self._register_non_word_turn():
                         return
-                    show_message(self, "Ход робота", "Робот не нашёл подходящего слова и поменял буквы.", QMessageBox.Information)
+                    show_toast(self, "Робот не нашёл подходящего слова и поменял буквы.")
                 else:
                     self.record_history("Бот", "Пропуск хода", score=None)
                     if self._register_non_word_turn():
                         return
-                    show_message(self, "Ход робота", "Робот пропускает ход.", QMessageBox.Information)
+                    show_toast(self, "Робот пропускает ход.")
                 return
 
             placed, score, words, used_indices, star_coords = result
@@ -533,6 +683,8 @@ class TurnLogicMixin:
                 self.finish_game("У вас закончились фишки, робот сделал последний ответный ход.")
             elif self.engine.bag.remaining == 0 and len(self.engine.bot_rack) == 0:
                 self.finish_game("У робота закончились фишки в конце раунда.")
+            else:
+                show_toast(self, f"Ход компьютера: +{score}")
         finally:
             self.set_bot_thinking(False)
             if not getattr(self, "game_over", False):

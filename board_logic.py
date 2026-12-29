@@ -480,6 +480,8 @@ class BoardLogicMixin:
         self,
         rack: list[tuple[str, int]],
         restored_stars: dict[tuple[int, int], tuple[str, int]] | None = None,
+        prefer_dump_hard: bool = False,
+        hard_dump_bonus: int = 6,
     ):
         """Проверяет, можно ли забрать звёзды (*) с поля для заданного лотка, и ищет лучший ход."""
         restored_stars = restored_stars or {}
@@ -514,7 +516,11 @@ class BoardLogicMixin:
                     self.engine.board[(r, c)] = (ch, pts)
 
                 try:
-                    res = self.bot.find_best_move(virtual_rack)
+                    res = self.bot.find_best_move(
+                        virtual_rack,
+                        prefer_dump_hard=prefer_dump_hard,
+                        hard_dump_bonus=hard_dump_bonus,
+                    )
                 finally:
                     for pos, old_val in orig_board_entries.items():
                         self.engine.board[pos] = old_val
@@ -532,7 +538,11 @@ class BoardLogicMixin:
                         star_coords = [(r, c) for r, c, _, _, _ in taken_stars]
                         return full_placed, score, words, real_used_indices, star_coords
 
-            res = self.bot.find_best_move(rack)
+            res = self.bot.find_best_move(
+                rack,
+                prefer_dump_hard=prefer_dump_hard,
+                hard_dump_bonus=hard_dump_bonus,
+            )
             if res is None:
                 return None
             placed, score, words, used_indices = res
@@ -543,7 +553,12 @@ class BoardLogicMixin:
 
     def _find_bot_move_with_stars(self):
         """Проверяет, можно ли забрать звёзды (*) с поля, и ищет ход бота с их использованием."""
-        return self._find_move_with_stars(self.engine.bot_rack)
+        bonus = 10 if self.engine.bag.remaining <= 10 else 6
+        return self._find_move_with_stars(
+            self.engine.bot_rack,
+            prefer_dump_hard=True,
+            hard_dump_bonus=bonus,
+        )
 
     def _remove_word_from_user_dict(self, word: str):
         self.engine.remove_user_word(word)

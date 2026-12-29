@@ -1,9 +1,8 @@
 # -*- coding: UTF-8 -*-
-from PyQt5.QtCore import Qt, QMimeData, QRect, pyqtSignal
+from PyQt5.QtCore import Qt, QMimeData, QRect, QRectF, pyqtSignal, QTimer
 from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QDrag, QPen, QPainterPath, QImage
 from PyQt5.QtWidgets import QApplication, QLabel, QPushButton, QFrame, QWidget, QGridLayout, QDialog
 import config
-
 
 def get_sprite(name: str):
     if config.ATLAS and name in config.ATLAS.sprites:
@@ -470,3 +469,87 @@ class CenterAreaWidget(QWidget):
         else:
             p.fillRect(self.rect(), QColor("#143638"))
         p.end()
+
+class BotThinkingOverlay(QWidget):
+    """Полупрозрачный оверлей с плавным золотым спиннером во время расчётов."""
+
+    def __init__(self, parent=None, text: str = "Робот думает"):
+        super().__init__(parent)
+        self.setCursor(Qt.WaitCursor)
+        self._text = text
+        self._angle = 0
+        self._tick = 0
+        self._timer = QTimer(self)
+        self._timer.setInterval(40)
+        self._timer.timeout.connect(self._on_tick)
+        self.hide()
+
+    def set_text(self, text: str):
+        self._text = text
+        self.update()
+
+    def _on_tick(self):
+        self._angle = (self._angle + 12) % 360
+        self._tick = (self._tick + 1) % 36
+        self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._angle = 0
+        self._tick = 0
+        self._timer.start()
+
+    def hideEvent(self, event):
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+
+        # Затемнение всего окна
+        painter.fillRect(self.rect(), QColor(0, 0, 0, 115))
+
+        font = QFont("Arial", 13, QFont.Bold)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+
+        # Вычисляем ширину по максимально длинной строке с 3 точками, чтобы рамка не дёргалась
+        max_text_w = fm.horizontalAdvance(f"{self._text}...")
+        spin_size = max(24, int(fm.height() * 1.4))
+        pad_x = 22
+        gap = 16
+        pad_y = 20
+
+        box_w = pad_x + spin_size + gap + max_text_w + pad_x
+        box_h = max(spin_size, fm.height()) + pad_y * 2
+
+        bx = (self.width() - box_w) // 2
+        by = (self.height() - box_h) // 2
+        box_rect = QRectF(bx, by, box_w, box_h)
+
+        painter.setBrush(QColor("#2c1d11"))
+        painter.setPen(QPen(QColor("#d4af37"), 2))
+        painter.drawRoundedRect(box_rect, 12, 12)
+
+        # Вращающееся кольцо-спиннер слева внутри карточки
+        sx = bx + pad_x
+        sy = by + (box_h - spin_size) / 2
+        spin_rect = QRectF(sx, sy, spin_size, spin_size)
+
+        track_pen = QPen(QColor(212, 175, 55, 55), 3.5)
+        track_pen.setCapStyle(Qt.RoundCap)
+        painter.setPen(track_pen)
+        painter.drawEllipse(spin_rect)
+
+        arc_pen = QPen(QColor("#ffd54f"), 3.5)
+        arc_pen.setCapStyle(Qt.RoundCap)
+        painter.setPen(arc_pen)
+        painter.drawArc(spin_rect, -self._angle * 16, 110 * 16)
+
+        # Текст с анимированными точками
+        dots_count = self._tick // 9
+        dots = "." * dots_count + " " * (3 - dots_count)
+        painter.setPen(QColor("#f5e6c8"))
+        text_rect = QRectF(sx + spin_size + gap, by, max_text_w + 4, box_h)
+        painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, f"{self._text}{dots}")

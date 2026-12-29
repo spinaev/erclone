@@ -36,7 +36,12 @@ class EruditBot(TrieSearchMixin, MultiWordMixin):
     def clear_cache(self):
         self._cross_word_cache.clear()
 
-    def find_best_move(self, rack_tiles: list):
+    def find_best_move(
+        self,
+        rack_tiles: list,
+        prefer_dump_hard: bool = False,
+        hard_dump_bonus: int = 6,
+    ):
         """Быстро комбинирует готовые валидные блоки (включая кресты) с максимальным счётом."""
         if not rack_tiles:
             return None
@@ -45,21 +50,26 @@ class EruditBot(TrieSearchMixin, MultiWordMixin):
         if not blocks:
             return None
 
+        init_rack = Counter(ch for ch, _ in rack_tiles)
+        has_hard = init_rack["Ъ"] > 0
+
         by_ratio = blocks[:800]
         by_abs = sorted(blocks, key=lambda x: x[0], reverse=True)[:400]
         short_blocks = [b for b in blocks if len(b[1]) <= 2]
         multi_small = [b for b in blocks if len(b[2]) >= 2 and len(b[1]) <= 4]
+        hard_blocks = [b for b in blocks if any(ltr == "Ъ" for _, _, ltr, _ in b[1])] if has_hard else []
 
         seen_pool = set()
         pool = []
-        for b in by_ratio + by_abs + short_blocks + multi_small:
+        for b in by_ratio + by_abs + short_blocks + multi_small + hard_blocks:
             b_key = tuple(sorted((r, c, ltr) for r, c, ltr, _ in b[1]))
             if b_key not in seen_pool:
                 seen_pool.add(b_key)
                 pool.append(b)
 
         rack_len = len(rack_tiles)
-        init_rack = Counter(ch for ch, _ in rack_tiles)
+        dump_bonus_per_tile = hard_dump_bonus if (prefer_dump_hard and has_hard) else 0
+        max_dump_bonus = dump_bonus_per_tile * init_rack["Ъ"]
 
         pool_items = []
         for base_score, placed, words, coords, halo in pool:
@@ -81,31 +91,35 @@ class EruditBot(TrieSearchMixin, MultiWordMixin):
                 pool_items.append((ratio, base_score, placed, words, coords, halo, need))
 
         pool_items.sort(key=lambda x: x[0], reverse=True)
-        best_total = -1
+        best_eval = -1
+        best_real_score = -1
         best_placed = []
         best_words = []
 
-        def dfs(idx, rem_rack, rem_tiles, cur_score, cur_placed, cur_words, blocked_cells):
-            nonlocal best_total, best_placed, best_words
+        def dfs(idx, rem_rack, rem_tiles, cur_score, cur_placed, cur_words, blocked_cells, used_hard):
+            nonlocal best_eval, best_real_score, best_placed, best_words
 
             if cur_placed:
-                total = cur_score + (15 if rem_tiles == 0 and rack_len == 7 else 0)
-                if total > best_total:
+                eval_est = cur_score + (15 if rem_tiles == 0 and rack_len == 7 else 0) + used_hard * dump_bonus_per_tile
+                if eval_est > best_eval:
                     ok, _, real_score, real_words = self.engine.validate_and_score_move(cur_placed)
-                    if ok and real_score > best_total:
-                        best_total = real_score
-                        best_placed = list(cur_placed)
-                        best_words = list(real_words)
+                    if ok:
+                        real_eval = real_score + used_hard * dump_bonus_per_tile
+                        if real_eval > best_eval or (real_eval == best_eval and real_score > best_real_score):
+                            best_eval = real_eval
+                            best_real_score = real_score
+                            best_placed = list(cur_placed)
+                            best_words = list(real_words)
 
             if rem_tiles == 0 or idx >= len(pool_items):
                 return
 
-            if cur_score + pool_items[idx][0] * rem_tiles + (15 if rack_len == 7 else 0) <= best_total:
+            if cur_score + pool_items[idx][0] * rem_tiles + (15 if rack_len == 7 else 0) + max_dump_bonus <= best_eval:
                 return
 
             for i in range(idx, len(pool_items)):
                 ratio, b_score, placed, words, coords, halo, need = pool_items[i]
-                if cur_score + ratio * rem_tiles + (15 if rack_len == 7 else 0) <= best_total:
+                if cur_score + ratio * rem_tiles + (15 if rack_len == 7 else 0) + max_dump_bonus <= best_eval:
                     break
                 if len(placed) > rem_tiles:
                     continue
@@ -124,11 +138,12 @@ class EruditBot(TrieSearchMixin, MultiWordMixin):
                     cur_placed + placed,
                     cur_words + words,
                     blocked_cells | halo,
+                    used_hard + need["Ъ"],
                 )
                 for k, v in need.items():
                     rem_rack[k] += v
 
-        dfs(0, init_rack.copy(), rack_len, 0, [], [], set())
+        dfs(0, init_rack.copy(), rack_len, 0, [], [], set(), 0)
 
         if not best_placed:
             return None
@@ -143,4 +158,4 @@ class EruditBot(TrieSearchMixin, MultiWordMixin):
                 used_indices.append(found_idx)
                 avail = [(i, item) for i, item in avail if i != found_idx]
 
-        return best_placed, best_total, best_words, used_indices
+        return best_placed, best_real_score, best_words, used_indices

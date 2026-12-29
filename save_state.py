@@ -107,6 +107,7 @@ def apply_game_snapshot(win, data: dict):
     if getattr(win, "swap_mode", False):
         win.exit_swap_mode()
 
+    win._hint_used_this_turn = False
     # 1. Очистка доски и слотов игрока
     for cell in win.cells.values():
         if cell.tile is not None:

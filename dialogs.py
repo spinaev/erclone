@@ -22,6 +22,8 @@ from dialog_base import (
     render_wood_tile_pixmap,
     show_humiliation_dialog,
     show_message,
+    ToastNotification,
+    show_toast,
 )
 from dialog_dict import DictSearchDialog, WordDescriptionsDialog
 from dialog_game import (
@@ -66,4 +68,5 @@ __all__ = [
     "HelpDialog",
     "_StyledCheckBox",
     "SettingsDialog",
+    "show_toast",
 ]

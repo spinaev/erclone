@@ -1,5 +1,5 @@
 # -*- coding: UTF-8 -*-
-from PyQt5.QtCore import QRect, Qt
+from PyQt5.QtCore import QRect, Qt, QTimer, QPropertyAnimation, QEasingCurve
 from PyQt5.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QDialog,
@@ -11,6 +11,7 @@ from PyQt5.QtWidgets import (
     QScrollArea,
     QVBoxLayout,
     QWidget,
+    QGraphicsOpacityEffect,
 )
 
 from widgets import get_sprite
@@ -428,3 +429,68 @@ def show_humiliation_dialog(
     msg.exec_()
     if msg.clickedButton() == btn_show:
         show_hint_callback()
+
+class ToastNotification(QLabel):
+    """Неблокирующее всплывающее уведомление, плавно исчезающее по таймеру."""
+
+    def __init__(self, parent, text: str, duration_ms: int = 2600):
+        super().__init__(text, parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setWordWrap(True)
+        self.setAlignment(Qt.AlignCenter)
+        self.setStyleSheet(
+            f"""
+            QLabel {{
+                background-color: {DIALOG_BG};
+                color: {PARCHMENT_BG};
+                border: 2px solid {GOLD_BORDER};
+                border-radius: 10px;
+                padding: 10px 18px;
+                font: bold 14px Arial;
+            }}
+            """
+        )
+
+        self._effect = QGraphicsOpacityEffect(self)
+        self._effect.setOpacity(0.95)
+        self.setGraphicsEffect(self._effect)
+
+        self.setMaximumWidth(min(440, max(240, parent.width() - 80)))
+        self.adjustSize()
+        self._reposition()
+        self.show()
+        self.raise_()
+
+        self._anim = QPropertyAnimation(self._effect, b"opacity", self)
+        self._anim.setDuration(550)
+        self._anim.setStartValue(0.95)
+        self._anim.setEndValue(0.0)
+        self._anim.setEasingCurve(QEasingCurve.InOutQuad)
+        self._anim.finished.connect(self.deleteLater)
+
+        QTimer.singleShot(duration_ms, self._start_fade)
+
+    def _reposition(self):
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        #x = (parent.width() - self.width()) // 2
+        x = parent.width() - self.width() - 5
+        y = 5
+        self.move(max(12, x), y)
+
+    def _start_fade(self):
+        try:
+            self._anim.start()
+        except RuntimeError:
+            pass
+
+
+def show_toast(parent, text: str, duration_ms: int = 2600):
+    """Показывает плавно исчезающее уведомление поверх окна parent."""
+    if parent is None:
+        return
+    # Удаляем предыдущий активный тост, если они идут подряд
+    for old in parent.findChildren(ToastNotification):
+        old.deleteLater()
+    ToastNotification(parent, text, duration_ms=duration_ms)

@@ -273,12 +273,13 @@ class MultiWordMixin:
             base_snapshot = list(valid_blocks)
         else:
             short_blocks = [b for b in valid_blocks if len(b[1]) <= 3]
+            hard_blocks = [b for b in valid_blocks if any(ltr == "Ъ" for _, _, ltr, _ in b[1])] if init_rack["Ъ"] > 0 else []
             long_blocks = [b for b in valid_blocks if len(b[1]) >= 4]
             top_long_abs = sorted(long_blocks, key=lambda x: x[0], reverse=True)[:450]
             top_long_ratio = sorted(long_blocks, key=lambda x: (x[0] / len(x[1]), x[0]), reverse=True)[:450]
             seen_seeds = set()
             base_snapshot = []
-            for b in short_blocks + top_long_abs + top_long_ratio:
+            for b in short_blocks + hard_blocks + top_long_abs + top_long_ratio:
                 k = tuple(sorted((r, c, ltr) for r, c, ltr, _ in b[1]))
                 if k not in seen_seeds:
                     seen_seeds.add(k)

@@ -15,7 +15,8 @@ from config import init_atlas, load_settings, save_settings
 from widgets import (
     TileWidget, BoardWidget, RackFrame, RackSlot,
     SpriteActionButton, ScoreBoard, BagBadge,
-    SidebarFrame, CenterAreaWidget
+    SidebarFrame, CenterAreaWidget,
+    BotThinkingOverlay,
 )
 from board_logic import BoardLogicMixin
 from bot import EruditBot
@@ -27,7 +28,7 @@ from dialogs import (
 from engine import GameEngine, RUSSIAN_BAG
 from save_state import save_game_dialog, load_game_dialog
 from stats import GameStats, VOWELS
-from turn_logic import TurnLogicMixin
+from turn_logic import TurnLogicMixin, BotMoveWorker
 
 SPECIAL_CONSONANTS = {"Ъ": 0, "Ь": 1, "Й": 2}
 
@@ -291,10 +292,7 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         self.setCentralWidget(self.game_view)
 
         # Полупрозрачный оверлей на время хода бота
-        self.bot_overlay = QWidget(self)
-        self.bot_overlay.setStyleSheet("background-color: rgba(0, 0, 0, 110);")
-        self.bot_overlay.setCursor(Qt.WaitCursor)
-        self.bot_overlay.hide()
+        self.bot_overlay = BotThinkingOverlay(self)
 
     @staticmethod
     def sort_rack_fn(letters_with_points):
@@ -366,21 +364,14 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
             show_message(self, "Подсказка", "Бот ещё загружается, подождите пару секунд.", QMessageBox.Information)
             return
 
+        worker = getattr(self, "_bot_worker", None)
+        if worker is not None and worker.isRunning():
+            return
+
         player_rack, restored_stars = self._collect_player_turn_rack("show_move_hint")
         if not player_rack:
             return
 
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            res = self._find_move_with_stars(player_rack, restored_stars=restored_stars)
-        finally:
-            QApplication.restoreOverrideCursor()
-
-        if res is None:
-            show_message(self, "Подсказка", "Из ваших текущих фишек не удалось составить ни одного хода.", QMessageBox.Information)
-            return
-
-        placed, score, words, _, star_coords = res
         existing_tiles = {}
         for (r, c), (ltr, pts) in self.engine.board.items():
             if (r, c) in restored_stars:
@@ -394,15 +385,39 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
             if (r, c) not in existing_tiles:
                 existing_tiles[(r, c)] = (orig_ltr, 0, True)
 
-        HintDialog(
-            existing_tiles=existing_tiles,
-            hint_placed=placed,
-            score=score,
-            words=words,
-            star_coords=star_coords,
-            desc_loader=self._get_word_description_cached,
+        self.set_bot_thinking(True, "Поиск лучшего хода")
+        worker = BotMoveWorker(
+            lambda: self._find_move_with_stars(player_rack, restored_stars=restored_stars),
             parent=self,
-        ).exec_()
+        )
+        self._bot_worker = worker
+
+        def _on_hint_ready(res):
+            self._bot_worker = None
+            self.set_bot_thinking(False)
+            if getattr(self, "game_over", False):
+                return
+
+            self._hint_used_this_turn = True
+
+            if res is None:
+                show_message(self, "Подсказка", "Из ваших текущих фишек не удалось составить ни одного хода.", QMessageBox.Information)
+                return
+
+            placed, score, words, _, star_coords = res
+            HintDialog(
+                existing_tiles=existing_tiles,
+                hint_placed=placed,
+                score=score,
+                words=words,
+                star_coords=star_coords,
+                desc_loader=self._get_word_description_cached,
+                parent=self,
+            ).exec_()
+
+        worker.finished_move.connect(_on_hint_ready)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
     def show_dict_search(self):
         dlg = DictSearchDialog(
@@ -454,8 +469,9 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
             "maximized": self.isMaximized(),
         }
         save_settings(self.settings)
-        if hasattr(self, "_bot_worker") and self._bot_worker.isRunning():
-            self._bot_worker.wait(2000)
+        worker = getattr(self, "_bot_worker", None)
+        if worker is not None and worker.isRunning():
+            worker.wait(500)
         super().closeEvent(event)
 
     def show_move_history(self):
@@ -486,6 +502,7 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
             self.start_new_game()
 
     def start_new_game(self):
+        self._hint_used_this_turn = False
         # 1. Очищаем все клетки игрового поля
         for cell in self.cells.values():
             if cell.tile is not None:
@@ -551,7 +568,7 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, "bot_overlay"):
+        if getattr(self, "bot_overlay", None) and self.bot_overlay.isVisible():
             self.bot_overlay.setGeometry(self.rect())
 
     def mousePressEvent(self, event):
