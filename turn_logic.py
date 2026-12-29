@@ -129,16 +129,21 @@ class TurnLogicMixin:
         return letters
 
     @staticmethod
-    def _plural_moves(n: int) -> str:
-        """Склоняет слово «ход» для любого целого числа n."""
+    def _plural_ru(n: int, form1: str, form2: str, form5: str) -> str:
+        """Склоняет фразу по числу n (1, 2-4, 5+)."""
         if 11 <= (n % 100) <= 19:
-            return f"{n} ходов"
+            return f"{n} {form5}"
         rem = n % 10
         if rem == 1:
-            return f"{n} ход"
+            return f"{n} {form1}"
         if 2 <= rem <= 4:
-            return f"{n} хода"
-        return f"{n} ходов"
+            return f"{n} {form2}"
+        return f"{n} {form5}"
+
+    @classmethod
+    def _plural_moves(cls, n: int) -> str:
+        """Склоняет слово «ход» для любого целого числа n."""
+        return cls._plural_ru(n, "ход", "хода", "ходов")
 
     def _register_non_word_turn(self) -> bool:
         """Увеличивает счётчик ходов без слов и завершает партию при достижении лимита."""
@@ -580,7 +585,8 @@ class TurnLogicMixin:
                         self.record_history("Бот", f"Обмен букв ({len(to_swap)} шт.)", score=None)
                         if self._register_non_word_turn():
                             return
-                        show_toast(self, f"Робот поменял {len(to_swap)} неудобных букв.")
+                        phrase = self._plural_ru(len(to_swap), "неудобную букву", "неудобные буквы", "неудобных букв")
+                        show_toast(self, f"Робот поменял {phrase}.")
                         return
 
             if result is None:

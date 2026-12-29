@@ -319,9 +319,29 @@ class BoardLogicMixin:
             if (
                 existing_tile.is_blank
                 and not tile.is_blank
-                and src_type == "rack"
+                and not getattr(src_widget, "was_star_cell", False)
                 and tile.letter == existing_tile.letter
             ):
+                # Определяем целевой слот лотка для забираемой звезды
+                if src_type == "rack":
+                    target_slot = src_widget
+                    target_idx = src_pos
+                else:
+                    target_idx = tile.last_rack_pos
+                    if (
+                        target_idx is None
+                        or not (0 <= target_idx < len(self.rack_slots))
+                        or self.rack_slots[target_idx].tile is not None
+                    ):
+                        target_idx = next(
+                            (idx for idx, s in enumerate(self.rack_slots) if s.tile is None),
+                            None,
+                        )
+                    if target_idx is None:
+                        tile.show()
+                        return
+                    target_slot = self.rack_slots[target_idx]
+
                 existing_tile.star_board_pos = dst_pos
                 existing_tile.star_orig_letter = existing_tile.letter
                 existing_tile.locked = False
@@ -333,12 +353,15 @@ class BoardLogicMixin:
                 dst_widget.locked = True
                 dst_widget.was_star_cell = True
                 dst_widget.tile = None
+
                 src_widget.tile = None
+                if src_type == "board":
+                    src_widget.locked = False
 
                 tile.locked = True
                 tile.render_tile()
                 self.place_tile_into_slot(tile, dst_widget, "board", dst_pos)
-                self.place_tile_into_slot(existing_tile, src_widget, "rack", src_pos)
+                self.place_tile_into_slot(existing_tile, target_slot, "rack", target_idx)
                 self.update_action_states()
                 return
 
