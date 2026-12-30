@@ -5,6 +5,7 @@ import sys
 sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[0]))))
 import time
 from engine import GameEngine, RUSSIAN_BAG
+from erdict import download_classic_task
 from bot import EruditBot
 
 tests = [
@@ -407,6 +408,27 @@ tests = [
         "letters": "АХПСОЕЖ",
         "result": 107,
     },
+    {
+        "board": """
+...............
+...С....ДОСЬЕ..
+...Ц.К....К....
+..МЕТАЛЛ.ТВИД..
+К..Н.Б....Е....
+Ю.МАЛА.А.НРАВЫ.
+В...ЕР.Н.А.....
+Е.Х.НЕЧИСТЬ....
+ТРЕТЬ..М.Р.....
+..Д...РЕМИКС...
+..Е......Й.....
+.АРКАН.........
+....РОНИН......
+.....Т.........
+.ГОНКА.........
+""",
+        "letters": "РНЩСАЕЙ",
+        "result": 110,
+    },
 ]
 
 def load_board_from_ascii(engine: GameEngine, ascii_board: str):
@@ -489,15 +511,54 @@ def run_test(test, number, verbose = True, engine = None, bot = None):
             print(f"ВАУ! Результат лучше чем {test[number]['result']}")
     return [test[number]['result'], score]
 
+def run_classic(verbose = True, engine = None, bot = None):
+    classic = download_classic_task()
+    print("Классика за", classic["date"])
+    board_ascii = "\n".join(classic["board"])
+    rack_str = classic["rack"]
+    if not engine:
+        engine = GameEngine()
+    if not bot:
+        bot = EruditBot(engine)
+    load_board_from_ascii(engine, board_ascii)
+    rack = make_rack(rack_str)
+
+    print(f"Буквы: {[f'{ch}({pts})' for ch, pts in rack]}")
+    result = bot.find_best_move(rack)
+
+    if result is None:
+        if verbose:
+            print("\nБот не нашёл ни одного допустимого хода.")
+            render_ascii_board(engine.board, [])
+        return 0
+
+    placed, score, words, used_indices = result
+    if verbose:
+        print(f"\nНайдено слов: {len(words)} -> {', '.join(words)}")
+        print(f"Использовано фишек: {len(placed)} из {len(rack)}")
+        print(f"Итого очков за ход: +{score}\n")
+
+        render_ascii_board(engine.board, placed)
+    else:
+        render_ascii_board(engine.board, [])
+        print()
+        print(f"Итого очков за ход: +{score}\n")
+
 if __name__ == "__main__":
     engine = GameEngine("test/bot_test_words.txt")
     t0 = time.perf_counter()
     bot = EruditBot(engine)
     print(f"Время инициализации: {time.perf_counter() - t0:.3f} с")
     if len(sys.argv) > 1:
-        t0 = time.perf_counter()
-        run_test(tests, int(sys.argv[1]), engine = engine, bot = bot)
-        print(f"Время: {time.perf_counter() - t0:.3f} с")
+        if "-c" in sys.argv:
+            verbose = "-v" in sys.argv
+            t0 = time.perf_counter()
+            run_classic(verbose = verbose, engine = engine, bot = bot)
+            print(f"Время: {time.perf_counter() - t0:.3f} с")
+        else:
+            t0 = time.perf_counter()
+            run_test(tests, int(sys.argv[1]), engine = engine, bot = bot)
+            print(f"Время: {time.perf_counter() - t0:.3f} с")
     else:
         for i in range(len(tests)):
             print(f"Тест {i}...", end="", flush=True)

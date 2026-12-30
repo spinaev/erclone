@@ -14,10 +14,10 @@ from typing import List
 
 try:
     from Crypto.Cipher import AES
-    from Crypto.Util.Padding import pad
+    from Crypto.Util.Padding import pad, unpad
 except ImportError:
     from Cryptodome.Cipher import AES
-    from Cryptodome.Util.Padding import pad
+    from Cryptodome.Util.Padding import pad, unpad
 
 logger = logging.getLogger(__name__)
 
@@ -221,12 +221,86 @@ def download_dictionary(
 
     raise ErdictError(f"Не удалось обновить словарь после {retries} попыток: {last_err}")
 
+def download_classic_task(
+    login: str = "",
+    password: str = "",
+    lang: str = "",
+    timeout: float = 15.0,
+) -> dict:
+    """Скачивает и разбирает ежедневное задание «Классика» (15x15)."""
+    req = {
+        "action": "tournament_start",
+        "type": "classic",
+        "login": login,
+        "pass": password,
+        "v": 486,
+        "lang": lang,
+    }
+    payload = ("0010" + encrypt_payload(req) + "\n").encode("ascii")
+
+    try:
+        with socket.create_connection((HOST, PORT), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall(payload)
+            chunks = []
+            while True:
+                data = sock.recv(65536)
+                if not data:
+                    break
+                chunks.append(data)
+                if b"\n" in data:
+                    break
+    except socket.timeout as exc:
+        raise ErdictError(f"Таймаут соединения с {HOST}:{PORT} ({timeout} с)") from exc
+    except OSError as exc:
+        raise ErdictError(f"Сетевая ошибка при обращении к {HOST}:{PORT}: {exc}") from exc
+
+    raw = b"".join(chunks).strip()
+    if not raw:
+        raise ErdictError("Сервер вернул пустой ответ")
+
+    try:
+        cipher = AES.new(KEY, AES.MODE_CBC, IV)
+        dec_bytes = unpad(cipher.decrypt(base64.b64decode(raw)), AES.block_size)
+        inner = base64.b64decode(dec_bytes.strip())
+        unpacked = gzip.decompress(inner[4:])
+        text = unpacked.decode("utf-8")
+    except Exception as exc:
+        raise ErdictError(f"Ошибка расшифровки задания «Классика»: {exc}") from exc
+
+    parts = text.split(";")
+    if len(parts) < 2:
+        raise ErdictError(f"Неожиданный формат ответа: {text[:120]}")
+
+    fields = parts[1].split(",")
+    if len(fields) < 4 or len(fields[0]) != 225:
+        raise ErdictError(f"Некорректные данные доски: {parts[1][:120]}")
+
+    board_flat = fields[0].replace("0", ".")
+    board_rows = [
+        "".join(board_flat[c * 15 + r] for c in range(15))
+        for r in range(15)
+    ]
+
+    return {
+        "date": fields[3],
+        "rack": fields[1],
+        "bag_left": int(fields[2]) if fields[2].isdigit() else fields[2],
+        "board": board_rows,
+        "raw": text,
+    }
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     try:
         if len(sys.argv) > 1:
-            print(download_description(sys.argv[1]))
+            if "-c" in sys.argv:
+                classic = download_classic_task()
+                for row in classic["board"]:
+                    print(row)
+                print(classic["rack"])
+            else:
+                print(download_description(sys.argv[1]))
         else:
             result = download_dictionary()
             print(f"OK: сохранено {len(result)} слов в {DEFAULT_OUT_FILE}")
