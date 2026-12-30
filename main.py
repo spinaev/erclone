@@ -23,9 +23,10 @@ from bot import EruditBot
 from dialogs import (
     show_message, ask_confirm, MoveHistoryDialog, GameStatsDialog,
     BagContentsDialog, DictSearchDialog, HintDialog, HelpDialog,
-    SettingsDialog
+    SettingsDialog, show_toast
 )
 from engine import GameEngine, RUSSIAN_BAG
+from erdict import download_classic_task, ErdictError
 from save_state import save_game_dialog, load_game_dialog
 from stats import GameStats, VOWELS
 from turn_logic import TurnLogicMixin, BotMoveWorker
@@ -322,6 +323,8 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         mods = event.modifiers()
         if event.key() == Qt.Key_F2 and (mods & Qt.MetaModifier):
             self.show_game_stats()
+        elif event.key() == Qt.Key_C and (mods & Qt.MetaModifier):
+            self.start_classic_task()
         elif event.key() == Qt.Key_F1:
             self.show_help()
         elif (mods & Qt.ControlModifier) and event.key() == Qt.Key_S:
@@ -502,8 +505,109 @@ class EruditMainWindow(QMainWindow, BoardLogicMixin, TurnLogicMixin):
         if ask_confirm(self, "Сдаться", "Вы действительно хотите сдаться и начать новую партию?"):
             self.start_new_game()
 
+    def start_classic_task(self):
+        """Загружает ежедневное задание «Классика» и инициализирует партию без хода."""
+        if getattr(self, "_bot_worker", None) and self._bot_worker.isRunning():
+            show_toast(self, "Дождитесь завершения расчёта")
+            return
+
+        if getattr(self, "swap_mode", False):
+            self.exit_swap_mode()
+
+        try:
+            task = download_classic_task()
+        except ErdictError as exc:
+            show_message(self, "Ошибка загрузки", str(exc))
+            return
+
+        self._hint_used_this_turn = False
+        self.classic_task_mode = True
+
+        # 1. Очищаем поле и плашку игрока
+        for cell in self.cells.values():
+            if cell.tile is not None:
+                cell.tile.hide()
+                cell.tile.deleteLater()
+                cell.tile = None
+            cell.locked = False
+            cell.was_star_cell = False
+
+        for slot in self.rack_slots:
+            if slot.tile is not None:
+                slot.tile.hide()
+                slot.tile.deleteLater()
+                slot.tile = None
+
+        # 2. Сбрасываем движок, статистику, счёт и историю
+        self.engine.reset()
+        self.engine.used_words.clear()
+        self.stats.reset_game()
+        self.score_board.set_scores(0, 0)
+        self.move_history = []
+        self.turn_counter = 0
+        self.game_over = False
+        self.final_turn_pending = False
+        self.consecutive_passes = 0
+        self.max_consecutive_passes = 4
+        if hasattr(self, "btn_flag"):
+            self.btn_flag.setToolTip("Сдаться")
+
+        # 3. Расставляем фишки с доски задания
+        tile_sz = self.board_widget.cell_size - 1
+        used_bag_letters = []
+
+        for r, row_str in enumerate(task["board"]):
+            for c, raw_ch in enumerate(row_str):
+                if raw_ch == ".":
+                    continue
+                is_blank = raw_ch == "*" or raw_ch.islower()
+                letter = "*" if raw_ch == "*" else raw_ch.upper().replace("Ё", "Е")
+                pts = 0 if is_blank else RUSSIAN_BAG.get(letter, (0, 0))[1]
+                used_bag_letters.append("*" if is_blank else letter)
+
+                self.engine.board[(r, c)] = (letter, pts)
+                cell = self.cells[(r, c)]
+                tile = TileWidget(letter, pts, "board", (r, c), size=tile_sz)
+                if is_blank and letter != "*":
+                    tile.is_blank = True
+                tile.locked = True
+                tile.render_tile()
+                cell.locked = True
+                self.place_tile_into_slot(tile, cell, "board", (r, c))
+
+        # 4. Формируем лоток игрока
+        player_rack = []
+        for raw_ch in task["rack"]:
+            is_blank = raw_ch == "*" or raw_ch.islower()
+            letter = "*" if is_blank else raw_ch.upper().replace("Ё", "Е")
+            pts = 0 if is_blank else RUSSIAN_BAG.get(letter, (0, 0))[1]
+            used_bag_letters.append(letter)
+            player_rack.append((letter, pts))
+
+        # 5. В режиме задачи оставляем 0 фишек в мешке (это автоматически отключает обмен)
+        self.engine.bag.tiles.clear()
+        self.engine.bot_rack = []
+
+        task_date = task.get("date", "")
+        self.record_history(
+            "Старт",
+            f"Классика ({task_date})" if task_date else "Классика",
+            score=None,
+            count_turn=False,
+            words=[],
+        )
+
+        self.stats.record_drawn("player", player_rack)
+        self.spawn_test_tiles(self.sort_rack_fn(player_rack))
+        self.bag_badge.set_count(self.engine.bag.remaining)
+        self.update_action_states()
+        self.stats.record_turn_start_hand("player", self._get_player_rack_letters())
+
     def start_new_game(self):
         self._hint_used_this_turn = False
+        self.classic_task_mode = False
+        if hasattr(self, "btn_turn"):
+            self.btn_turn.setEnabled(True)
         # 1. Очищаем все клетки игрового поля
         for cell in self.cells.values():
             if cell.tile is not None:

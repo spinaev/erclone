@@ -378,12 +378,43 @@ class TurnLogicMixin:
 
     def update_action_states(self):
         if getattr(self, "game_over", False):
+            self.btn_turn.setEnabled(True)
             self.btn_turn.set_icon_sprite("hourglass")
             self.btn_turn.move(26, 630)
             self.btn_turn.setToolTip("Партия окончена")
             self.lbl_move_score.setText("")
             self.lbl_move_score.setToolTip("")
             return
+
+        if getattr(self, "classic_task_mode", False):
+            self.btn_turn.setEnabled(False)
+            self.btn_turn.set_icon_sprite("hourglass")
+            self.btn_turn.move(26, 630)
+            self.btn_turn.setToolTip("Ход отключён в режиме задачи")
+
+            unused_star_positions = self._get_unused_taken_star_positions()
+            placed_widgets = [
+                item for item in self.get_placed_tiles()
+                if (item[0], item[1]) not in unused_star_positions
+            ]
+            if placed_widgets:
+                placed_data = [(r, c, tile.letter, tile.points) for r, c, tile in placed_widgets]
+                ok, msg, score, _ = self.engine.validate_and_score_move(placed_data)
+                if ok:
+                    self.lbl_move_score.setText(f"+ {score}")
+                    self.lbl_move_score.setStyleSheet("color: #ffffff; font: bold 18px Arial; background: transparent;")
+                    self.lbl_move_score.setToolTip(f"Очки за ход: {score}")
+                else:
+                    self.lbl_move_score.setText("---")
+                    self.lbl_move_score.setStyleSheet("color: #ff8a80; font: bold 18px Arial; background: transparent;")
+                    self.lbl_move_score.setToolTip(msg)
+            else:
+                self.lbl_move_score.setText("")
+                self.lbl_move_score.setToolTip("")
+            return
+
+        self.btn_turn.setEnabled(True)
+
         if self.swap_mode:
             selected_count = sum(1 for s in self.rack_slots if s.tile and s.tile.selected_for_swap)
             self.btn_turn.set_icon_sprite("hourglass")
@@ -425,6 +456,8 @@ class TurnLogicMixin:
             self.lbl_move_score.setToolTip("")
 
     def on_turn_clicked(self):
+        if getattr(self, "classic_task_mode", False):
+            return
         if self.swap_mode or getattr(self, "game_over", False):
             return
 
