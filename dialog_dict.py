@@ -154,23 +154,30 @@ class DictSearchDialog(StyledDialog):
 
         modes_frame = QFrame()
         modes_frame.setStyleSheet(
-            f"QFrame {{ background-color: {PANEL_BG}; border: 1px solid #2a5c5f; border-radius: 8px; }}"
+            f"QFrame {{ background-color: {PANEL_BG_DARK}; border: 1px solid #2a5c5f; border-radius: 8px; }}"
         )
         modes_layout = QHBoxLayout(modes_frame)
-        modes_layout.setContentsMargins(12, 8, 12, 8)
-        modes_layout.setSpacing(14)
+        modes_layout.setContentsMargins(4, 4, 4, 4)
+        modes_layout.setSpacing(4)
 
         self.mode_group = QButtonGroup(self)
-        rb_qss = f"""
-            QRadioButton {{
-                color: {TEXT_PRIMARY};
+        tab_qss = f"""
+            QPushButton {{
+                color: #9ec0c2;
+                background-color: transparent;
+                border: 1px solid transparent;
+                border-radius: 6px;
+                padding: 7px 10px;
                 font: bold 13px Arial;
-                background: transparent;
-                spacing: 6px;
             }}
-            QRadioButton::indicator {{
-                width: 15px;
-                height: 15px;
+            QPushButton:hover {{
+                color: {TEXT_PRIMARY};
+                background-color: {PANEL_BG};
+            }}
+            QPushButton:checked {{
+                color: {INK_DARK};
+                background-color: {GOLD_BORDER};
+                border: 1px solid {GOLD_BORDER};
             }}
         """
         for mode_id, label in (
@@ -178,13 +185,14 @@ class DictSearchDialog(StyledDialog):
             (self.MODE_REGEX, "Регулярные выражения"),
             (self.MODE_ANAGRAM, "Из букв (анаграммы)"),
         ):
-            rb = QRadioButton(label)
-            rb.setCursor(Qt.PointingHandCursor)
-            rb.setStyleSheet(rb_qss)
-            self.mode_group.addButton(rb, mode_id)
-            modes_layout.addWidget(rb)
+            btn = QPushButton(label)
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setStyleSheet(tab_qss)
+            self.mode_group.addButton(btn, mode_id)
+            modes_layout.addWidget(btn, 1)
             if mode_id == self._last_mode:
-                rb.setChecked(True)
+                btn.setChecked(True)
 
         self.mode_group.buttonClicked[int].connect(self._on_mode_changed)
         self.main_layout.addWidget(modes_frame)
