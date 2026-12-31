@@ -30,9 +30,22 @@ class MultiWordMixin:
         board = self.engine.board
         fast_rack = make_fast_rack(rack_tiles)
         raw_candidates = []
-        no_check = lambda rr, cc: None
+
+        base_checks = {}
+        for is_horiz in (True, False):
+            for r in range(15):
+                for c in range(15):
+                    if (r, c) not in board:
+                        base_checks[(r, c, is_horiz)] = self._single_cell_cross_check(board, r, c, is_horiz)
+
+        has_two_blanks = fast_rack["*"] >= 2
 
         for is_horiz in (True, False):
+            if has_two_blanks:
+                get_check = lambda rr, cc, h=is_horiz: base_checks[(rr, cc, h)]
+            else:
+                get_check = lambda rr, cc: None
+
             for line in range(15):
                 anchors = []
                 for pos in range(15):
@@ -65,7 +78,7 @@ class MultiWordMixin:
                             sep_node = node.get(GADDAG_SEP)
                             if sep_node is not None:
                                 self._gaddag_go_right(
-                                    board, line, anchor, sep_node, [], fast_rack, no_check, is_horiz, raw_candidates
+                                    board, line, anchor, sep_node, [], fast_rack, get_check, is_horiz, raw_candidates
                                 )
                     else:
                         max_left = 0
@@ -76,7 +89,7 @@ class MultiWordMixin:
                                 max_left += 1
                             p -= 1
                         self.gaddag_candidates_from_empty_anchor(
-                            board, line, anchor, fast_rack, no_check, is_horiz, max_left, raw_candidates
+                            board, line, anchor, fast_rack, get_check, is_horiz, max_left, raw_candidates
                         )
 
         seen = set()
@@ -103,7 +116,7 @@ class MultiWordMixin:
                 broken_lines.append(placed)
 
         self._build_cross_blocks(broken_lines, rack_tiles, seen, valid_blocks)
-        self._extend_valid_blocks_with_branches(valid_blocks, rack_tiles, seen)
+        self._extend_valid_blocks_with_branches(valid_blocks, rack_tiles, seen, base_checks)
 
         if len(rack_tiles) == 7:
             self._try_finish_7_tiles(valid_blocks, rack_tiles, seen)
@@ -203,7 +216,9 @@ class MultiWordMixin:
 
             combine_extras(0, [])
 
-    def _find_perp_branches(self, temp_board, anchor_r, anchor_c, perp_horiz, rem_rack):
+    def _find_perp_branches(
+        self, temp_board, anchor_r, anchor_c, perp_horiz, rem_rack, base_checks=None, dirty_lines=None
+    ):
         """Ищет перпендикулярные ветки через (anchor_r, anchor_c) по GADDAG от якоря."""
         rem_count = sum(rem_rack.values())
         if rem_count == 0:
@@ -217,9 +232,18 @@ class MultiWordMixin:
         checks_cache = {}
 
         def get_check(rr, cc):
-            if (rr, cc) not in checks_cache:
-                checks_cache[(rr, cc)] = self._single_cell_cross_check(temp_board, rr, cc, perp_horiz)
-            return checks_cache[(rr, cc)]
+            if (rr, cc) in checks_cache:
+                return checks_cache[(rr, cc)]
+            if base_checks is not None and dirty_lines is not None:
+                # Пересчитываем cross_check (направление not perp_horiz) только если на линии not perp_horiz менялись клетки
+                check_line = cc if perp_horiz else rr
+                if check_line not in dirty_lines:
+                    val = base_checks[(rr, cc, perp_horiz)]
+                    checks_cache[(rr, cc)] = val
+                    return val
+            val = self._single_cell_cross_check(temp_board, rr, cc, perp_horiz)
+            checks_cache[(rr, cc)] = val
+            return val
 
         line = anchor_r if perp_horiz else anchor_c
         anchor = anchor_c if perp_horiz else anchor_r
@@ -265,12 +289,49 @@ class MultiWordMixin:
                 seeds.append(b)
         return seeds
 
-    def _extend_valid_blocks_with_branches(self, valid_blocks, rack_tiles, seen):
+    def _extend_valid_blocks_with_branches(self, valid_blocks, rack_tiles, seen, base_checks=None):
         board = self.engine.board
         init_rack = Counter(ch for ch, _ in rack_tiles)
+        has_two_blanks = init_rack["*"] >= 2
 
         if init_rack["*"] == 0 or len(valid_blocks) <= 2500:
             base_snapshot = list(valid_blocks)
+        elif has_two_blanks:
+            word_bonus_cells = [
+                (rr, cc) for (rr, cc), btype in BONUS_MAP.items() if btype in ("2W", "3W", "ST")
+            ]
+
+            def near_word_bonus(pl):
+                for rr, cc, _, _ in pl:
+                    for br, bc in word_bonus_cells:
+                        if abs(rr - br) <= 4 and abs(cc - bc) <= 4:
+                            return True
+                return False
+
+            short_blocks = [
+                b for b in valid_blocks
+                if len(b[1]) <= 3 and (
+                    not any(p == 0 for _, _, _, p in b[1])
+                    or near_word_bonus(b[1])
+                )
+            ]
+            hard_blocks = [b for b in valid_blocks if any(ltr == "Ъ" for _, _, ltr, _ in b[1])] if init_rack["Ъ"] > 0 else []
+            long_blocks = [
+                b for b in valid_blocks
+                if len(b[1]) >= 4 and (
+                    sum(1 for _, _, _, p in b[1] if p == 0) < 2
+                    or any(BONUS_MAP.get((r, c)) in ("2W", "3W", "ST") for r, c, _, _ in b[1])
+                )
+            ]
+            top_long_abs = sorted(long_blocks, key=lambda x: x[0], reverse=True)[:300]
+            top_long_ratio = sorted(long_blocks, key=lambda x: (x[0] / len(x[1]), x[0]), reverse=True)[:300]
+            seen_seeds = set()
+            base_snapshot = []
+            for b in short_blocks + hard_blocks + top_long_abs + top_long_ratio:
+                k = tuple(sorted((r, c, ltr) for r, c, ltr, _ in b[1]))
+                if k not in seen_seeds:
+                    seen_seeds.add(k)
+                    base_snapshot.append(b)
         else:
             short_blocks = [b for b in valid_blocks if len(b[1]) <= 3]
             hard_blocks = [b for b in valid_blocks if any(ltr == "Ъ" for _, _, ltr, _ in b[1])] if init_rack["Ъ"] > 0 else []
@@ -303,22 +364,51 @@ class MultiWordMixin:
 
             rem_rack = init_rack.copy()
             temp_board = dict(board)
+            used_blanks_placed = 0
             for r, c, ltr, pts in placed:
                 temp_board[(r, c)] = (ltr, pts)
                 if rem_rack[ltr] > 0:
                     rem_rack[ltr] -= 1
                 elif rem_rack["*"] > 0:
                     rem_rack["*"] -= 1
+                    used_blanks_placed += 1
 
             if sum(rem_rack.values()) == 0:
                 continue
 
+            if has_two_blanks and used_blanks_placed >= 2:
+                if not any(BONUS_MAP.get((rr, cc)) in ("2W", "3W", "ST") for rr, cc, _, _ in placed):
+                    continue
+
+            dirty_1 = {placed[0][0] if is_horiz else placed[0][1]}
+            placed_word_bonus = any(BONUS_MAP.get((rr, cc)) in ("2W", "3W", "ST") for rr, cc, _, _ in placed)
+            placed_high = any(pts >= 8 for _, _, _, pts in placed)
+
             for r, c, _, _ in placed:
-                branches_lvl1 = self._find_perp_branches(temp_board, r, c, perp_horiz, rem_rack)
+                branches_lvl1 = self._find_perp_branches(
+                    temp_board, r, c, perp_horiz, rem_rack, base_checks, dirty_1
+                )
+
+                if rem_rack["*"] >= 2 and len(branches_lvl1) > 40:
+                    branches_lvl1 = [
+                        b for b in branches_lvl1
+                        if len(b) <= 2
+                        or any(BONUS_MAP.get((br, bc)) in ("2W", "3W", "ST") or bpts >= 8 for br, bc, _, bpts in b)
+                    ]
+
                 for b1 in branches_lvl1:
                     if not b1:
                         continue
                     full_1 = placed + b1
+
+                    if has_two_blanks and len(full_1) >= 4 and not placed_word_bonus:
+                        b1_word_bonus = any(BONUS_MAP.get((br, bc)) in ("2W", "3W", "ST") for br, bc, _, _ in b1)
+                        if not b1_word_bonus:
+                            if not placed_high and not any(bpts >= 8 for _, _, _, bpts in b1):
+                                continue
+                            if len(full_1) >= 5 and sum(p for _, _, _, p in full_1) < 12:
+                                continue
+
                     self._register_valid_block(full_1, seen, valid_blocks)
 
                     rem_left_2 = len(rack_tiles) - len(full_1)
@@ -340,7 +430,7 @@ class MultiWordMixin:
                         if rem_rack_2["*"] >= 2:
                             continue
 
-                        has_high_or_bonus = any(pts >= 8 for _, _, _, pts in full_1)
+                        has_high_or_bonus = placed_high or placed_word_bonus or any(pts >= 8 for _, _, _, pts in b1)
                         if not has_high_or_bonus:
                             for br, bc, _, _ in b1:
                                 for d in range(-3, 4):
@@ -354,8 +444,12 @@ class MultiWordMixin:
                         if rem_rack_2["*"] > 0 and not has_high_or_bonus:
                             continue
 
+                        dirty_2 = {rr if perp_horiz else cc for rr, cc, _, _ in full_1}
+
                         for br, bc, _, _ in b1:
-                            branches_lvl2 = self._find_perp_branches(temp_board_2, br, bc, is_horiz, rem_rack_2)
+                            branches_lvl2 = self._find_perp_branches(
+                                temp_board_2, br, bc, is_horiz, rem_rack_2, base_checks, dirty_2
+                            )
                             for b2 in branches_lvl2:
                                 if not b2:
                                     continue
@@ -366,7 +460,6 @@ class MultiWordMixin:
                                 if len(full_2) >= 5 or has_bonus_2 or tiles_pts_2 >= 9:
                                     self._register_valid_block(full_2, seen, valid_blocks)
 
-                                # Уровень 3: быстрая достройка коротких ступенек (без пустышек)
                                 rem_left_3 = len(rack_tiles) - len(full_2)
                                 if (
                                     1 <= rem_left_3 <= 3
@@ -385,9 +478,11 @@ class MultiWordMixin:
                                         temp_board_3[(b2r, b2c)] = (b2ltr, b2pts)
                                         rem_rack_3[b2ltr] -= 1
 
+                                    dirty_3 = {rr if is_horiz else cc for rr, cc, _, _ in full_2}
+
                                     for b2r, b2c, _, _ in b2:
                                         branches_lvl3 = self._find_perp_branches(
-                                            temp_board_3, b2r, b2c, perp_horiz, rem_rack_3
+                                            temp_board_3, b2r, b2c, perp_horiz, rem_rack_3, base_checks, dirty_3
                                         )
                                         for b3 in branches_lvl3:
                                             if b3:
