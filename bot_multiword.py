@@ -286,6 +286,7 @@ class MultiWordMixin:
                     base_snapshot.append(b)
 
         seen_lvl1 = set()
+        seen_lvl2 = set()
         max_seed_len = len(rack_tiles) - 2 if len(rack_tiles) == 7 else len(rack_tiles) - 1
 
         for _, placed, _, _, _ in base_snapshot:
@@ -320,7 +321,8 @@ class MultiWordMixin:
                     full_1 = placed + b1
                     self._register_valid_block(full_1, seen, valid_blocks)
 
-                    if len(placed) <= 4 and 1 <= len(rack_tiles) - len(full_1) <= 3:
+                    rem_left_2 = len(rack_tiles) - len(full_1)
+                    if len(placed) <= 4 and 1 <= rem_left_2 <= 4:
                         lvl1_key = (is_horiz, tuple(sorted((rr, cc, ll) for rr, cc, ll, _ in full_1)))
                         if lvl1_key in seen_lvl1:
                             continue
@@ -335,7 +337,6 @@ class MultiWordMixin:
                             elif rem_rack_2["*"] > 0:
                                 rem_rack_2["*"] -= 1
 
-                        # Если на 2-й уровень всё ещё идут 2 пустышки, не раздуваем комбинаторный взрыв
                         if rem_rack_2["*"] >= 2:
                             continue
 
@@ -359,14 +360,38 @@ class MultiWordMixin:
                                 if not b2:
                                     continue
                                 full_2 = full_1 + b2
-                                if len(full_2) < 6 and not any(
-                                    BONUS_MAP.get((rr, cc)) in ("2W", "3W", "ST")
-                                    for rr, cc, _, _ in full_2
+                                tiles_pts_2 = sum(pts for _, _, _, pts in full_2)
+                                has_bonus_2 = any(BONUS_MAP.get((rr, cc)) for rr, cc, _, _ in full_2)
+
+                                if len(full_2) >= 5 or has_bonus_2 or tiles_pts_2 >= 9:
+                                    self._register_valid_block(full_2, seen, valid_blocks)
+
+                                # Уровень 3: быстрая достройка коротких ступенек (без пустышек)
+                                rem_left_3 = len(rack_tiles) - len(full_2)
+                                if (
+                                    1 <= rem_left_3 <= 3
+                                    and rem_rack_2["*"] == 0
+                                    and len(b1) <= 2
+                                    and len(b2) <= 2
                                 ):
-                                    continue
-                                if not any(pts >= 8 or BONUS_MAP.get((rr, cc)) for rr, cc, _, pts in full_2):
-                                    continue
-                                self._register_valid_block(full_2, seen, valid_blocks)
+                                    lvl2_key = (perp_horiz, tuple(sorted((rr, cc, ll) for rr, cc, ll, _ in full_2)))
+                                    if lvl2_key in seen_lvl2:
+                                        continue
+                                    seen_lvl2.add(lvl2_key)
+
+                                    rem_rack_3 = rem_rack_2.copy()
+                                    temp_board_3 = dict(temp_board_2)
+                                    for b2r, b2c, b2ltr, b2pts in b2:
+                                        temp_board_3[(b2r, b2c)] = (b2ltr, b2pts)
+                                        rem_rack_3[b2ltr] -= 1
+
+                                    for b2r, b2c, _, _ in b2:
+                                        branches_lvl3 = self._find_perp_branches(
+                                            temp_board_3, b2r, b2c, perp_horiz, rem_rack_3
+                                        )
+                                        for b3 in branches_lvl3:
+                                            if b3:
+                                                self._register_valid_block(full_2 + b3, seen, valid_blocks)
 
     def _try_finish_7_tiles(self, valid_blocks, rack_tiles, seen):
         """Для блоков из 6 фишек быстро проверяет допустимые буквы в соседних клетках и доставляет 7-ю фишку."""

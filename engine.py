@@ -139,7 +139,11 @@ class TileBag:
 class GameEngine:
     """Логика проверки ходов, слов и подсчёта очков."""
     def __init__(self, dict_path: str | None = None):
-        self.word_list, self.base_words = load_dictionary(dict_path, return_base=True)
+        if dict_path:
+            _, self.base_words = load_dictionary(dict_path, return_base=True)
+            self.word_list = sorted(self.base_words)
+        else:
+            self.word_list, self.base_words = load_dictionary(dict_path, return_base=True)
         self.words = set(self.word_list)
         self.bag = TileBag()
         # Состояние доски: (r, c) -> (letter, points)
